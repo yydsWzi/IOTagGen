@@ -1,0 +1,1138 @@
+## 1. Architecture Design
+
+```mermaid
+flowchart TD
+    A[前端页面] --> B[状态管理]
+    B --> C[本地存储]
+    A --> D[Excel生成]
+    
+    subgraph Frontend[前端页面（MainPage 路由）]
+        A1[模块配置 ConfigPage]
+        A2[IO详情表 IOTablePage]
+        A3[信号拉线表 SignalTablePage]
+        A4[PLC点位对照表 PLCPointTablePage]
+        A5[HMI点表 HMITablePage]
+        A6[电力拉线表 PowerCablePage]
+        A7[点位核对 PointCheckPage]
+        A8[工程师小工具 EngineerToolsPage]
+        A9[帮助文档 HelpPage]
+        A10[意见反馈 FeedbackPage]
+    end
+    
+    subgraph StateManagement[状态管理 Zustand]
+        B1[项目列表状态]
+        B2[PLC配置状态]
+        B3[盘柜/站点/槽位状态]
+        B4[设备类型配置状态]
+        B5[剪贴板状态]
+        B6[地址参数状态]
+    end
+    
+    subgraph Data[本地存储 localStorage]
+        C1[plcConfigs - PLC项目配置]
+        C2[deviceTypes - 设备类型配置]
+        C3[signalTableConfig - 信号拉线配置]
+        C4[signalTableImport - 信号拉线导入数据]
+        C5[powerCableImport - 电力拉线导入数据]
+    end
+    
+    subgraph Utils[导出与工具]
+        D1[SheetGenerator Excel生成策略]
+        D2[TerminalProcessor 端子命名策略]
+        D3[AddressConflictChecker 地址冲突检测]
+        D4[TagNameGenerator 点位名称生成]
+        D5[DeviceInfoImporter 设备信息导入]
+        D6[IOSheetParser IO表解析]
+        D7[PowerLoadParser 电力负载表解析]
+        D8[PowerCableValidator 电力拉线校验]
+        D9[CableTypeParser 线缆型号解析]
+        D10[PowerCableExporter 电力拉线导出]
+    end
+```
+
+## 2. Technology Description
+
+| 类别 | 技术 | 说明 |
+|------|------|------|
+| 前端框架 | React 18 + TypeScript | SPA 单页应用，MainPage 路由切换 |
+| 构建工具 | Vite | 开发服务器和生产构建 |
+| 状态管理 | Zustand | 全局状态（configStore） |
+| 样式 | Tailwind CSS 3 | 工具类优先的 CSS 框架 |
+| Excel 处理 | SheetJS (xlsx-js-style) | Excel 读写 + 单元格样式支持 |
+| 表格组件 | Handsontable | 电力拉线表校验结果编辑、点位核对只读结果与工程师工具表格 |
+| 图标 | lucide-react | UI 图标库 |
+| 流程图 | @xyflow/react | InTouch 报警组树形层级图、节点交互、子组折叠、按层级批量折叠、适配视图、全屏与 XMind 导出 |
+| 思维导图导出 | xmind-generator + jszip | 将报警组完整父子关系和 Comment 节点备注打包为 `.xmind` 文件 |
+| 桌面打包 | Electron | 可选，打包为 Windows EXE |
+
+## 3. Route Definitions
+
+应用为 SPA，通过 `MainPage` 组件内的 `activeTab` 状态切换页面，并未使用 URL 路由。`App.tsx` 仅负责加载 Zustand 持久化数据后渲染 `MainPage`。
+
+| Route | 页面组件 | 功能说明 |
+|-------|----------|----------|
+| /#config | ConfigPage | PLC 模块配置（盘柜/站点/槽位/地址） |
+| /#io-table | IOTablePage | IO 详情表预览与导出（含设备信息导入） |
+| signal-table | SignalTablePage | 接线配置与IO详情导入；Excel生成待开发 |
+| /#plc-table | FeaturePage（占位） | PLC 点位对照表生成（待开发） |
+| /#hmi-table | FeaturePage（占位） | HMI 点表生成（待开发） |
+| /#power-cable | PowerCablePage | 电力拉线表导入/校验/导出 |
+| /#point-check | PointCheckPage | 以设备点位表为基准，先正向核对 IO 并按 Sheet/行记录命中源行，再反向识别 IO 多余项（排除 Panel），同时核对“所属盘柜”与 IO Sheet；非IO基准设备仅用于 PLC 通讯回退匹配，通讯独有项标记为多余。跨表标识符统一执行 `-`/`_` 等价及空白字符清理，盘柜沿用项目标准化规则；结果按阶段使用全宽只读 Handsontable，来源采用 Sheet/J地址或通讯Sheet/结构体名拼接，支持表头筛选、多列排序、区域选择与原生复制 |
+| /#tools | EngineerToolsPage | 工程师小工具（第一行包含通用换算、ASCII码转换和表格共八个等宽工具，第二行依次为410-5H PO计算、InTouch工具和STEP7工具，两行共用八列网格对齐；STEP7工具含DB、FC和自动组态；SIDIR导入阶段将空ConnectionResource归一化为3） |
+| /#help | HelpPage（MainPage 内） | 帮助文档 |
+| /#feedback | FeedbackPage（MainPage 内） | 意见反馈 |
+
+## 4. API Definitions
+
+无后端 API，纯前端应用。所有数据存储在浏览器 localStorage 中，Excel 导出通过 SheetJS 客户端生成。
+
+## 5. Data Model
+
+### 5.1 PLC 配置数据结构
+
+```typescript
+interface SlotConfig {
+  id: string;
+  slotNumber: number;        // 物理槽位；ET200SP HA 冗余 IM 为 0/1，I/O 从 2 开始
+  startAddress: number;
+  moduleType: string; // 'IM' | 'DI' | 'DO' | 'AI' | 'AO' | '1794-AENTR' | '1756-CN2R' | '1756-EN2TR'
+  endAddress: number;    // 自动计算
+  iStartAddress: number; // HA DO/AO诊断I区起始地址，其他模块为0
+  iEndAddress: number;   // HA DO/AO诊断I区结束地址，其他模块为0
+  newPotentialGroup: boolean;
+}
+
+interface StationConfig {
+  id: string;
+  name: string;         // 'Station#1', 'Station#2'...
+  slots: SlotConfig[];
+}
+
+interface CabinetConfig {
+  id: string;
+  name: string;         // 盘柜名称
+  location: string;     // 盘柜位置
+  isCPUOnly: boolean;   // 是否为仅 CPU 盘柜
+  stations: StationConfig[];
+}
+
+type SlaveType = 'ET200SP' | 'ET200SP-HA' | 'ET200M' | '1756' | '1794';
+
+interface PLCConfig {
+  id: string;
+  plcType: 'siemens' | 'ab';
+  plcModel: string;             // PLC 型号（显示用）
+  slaveType: SlaveType;         // 从站类型（PLC 级别统一配置）
+  projectName: string;
+  // 模块容量
+  diModuleSize: number;         // 默认 32
+  doModuleSize: number;         // 默认 32
+  aiModuleSize: number;         // 默认 16
+  aoModuleSize: number;         // 默认 8
+  // 地址策略
+  addressStrategy: 'standard' | 'et200sp-ha';
+  // 标准策略可配起始地址
+  diStart: number;   doStart: number;   aiStart: number;   aoStart: number;
+  // ET200SP HA 独立地址
+  et200spHaDiStart: number;    // 默认 0
+  et200spHaDoIStart: number;   // 默认 4000
+  et200spHaDoQStart: number;   // 默认 0
+  et200spHaAiStart: number;    // 默认 512
+  et200spHaAoIStart: number;   // 默认 4500
+  et200spHaAoQStart: number;   // 默认 512
+  // 默认设备信息
+  defaultFeature: string;      // 'NO'
+  defaultDevice: string;       // 'DRY'
+  defaultEquipment: string;    // 'Alarm'
+  defaultLocation: string;     // '电气间'
+  // 数据
+  cabinets: CabinetConfig[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface ClipboardItem {
+  type: 'cabinet' | 'station' | 'slot';
+  action: 'copy' | 'cut';
+  plcId: string;                // 源 PLC ID，用于限制跨 PLC 粘贴
+  cabinetId?: string;
+  stationId?: string;
+  slotId?: string;
+  data: CabinetConfig | StationConfig | SlotConfig;
+}
+```
+
+### 5.2 地址计算器接口
+
+```typescript
+interface AddressCalculator {
+  calculateDIAddress(current, moduleSize): { start; end; next };
+  calculateDOAddress(current, moduleSize): { start; end; next };
+  calculateAIAddress(current, moduleSize): { start; end; next };
+  calculateAOAddress(current, moduleSize): { start; end; next };
+  getDiStart(): number;
+  getDoStart(): number;
+  getAiStart(): number;
+  getAoStart(): number;
+  isET200SPHA: boolean;
+}
+```
+
+- `createStandardCalculator(config)`: 标准策略计算器，使用 `config.diStart/doStart/aiStart/aoStart` 作为起始地址
+- `createET200SPHACalculator(config)`: ET200SP HA 计算器，DI/DO/AI/AO 均有独立起始地址，DO 和 AO 额外提供 Q 区地址计算
+- `getAddressCalculator(strategy, config?)`: 工厂函数，根据策略返回对应计算器
+
+### 5.3 设备类型配置
+
+```typescript
+interface DeviceTypeConfig {
+  id: string;
+  name: string;               // 'VDB', 'VDP', 'VMB', 'VMP' 等
+  description: string;
+  aliases: string[];           // 别名，如 Gas Cabinet: ['GC', 'GR', 'BSGS', 'BSGR']
+  diPoints: number;
+  doPoints: number;
+  aiPoints: number;
+  aoPoints: number;
+  isCustom: boolean;
+  presetConfigs: PresetPointConfig[];
+  // 阀门设备特有
+  inputValves?: number;        // 进阀数量
+  outputValves?: number;       // 出阀数量
+  secondPower?: 'E' | 'N' | null;  // 第二路电源
+  // Panel 设备特有
+  doorAlarm?: boolean;
+  tempAlarm?: boolean;
+  // EEF 设备特有
+  statusFeedback?: boolean;
+  // 配置类型
+  currentConfigType?: 'static' | 'dry-contact' | 'ethernet';
+  ptMode?: 'single' | 'mainOnly' | 'allValves';
+  onlyPT?: boolean;            // 仅 PT 模式（仅 VDP/VMP）
+  // 基础 DI 勾选项
+  drivePressureLow?: boolean;
+  exhaustInsufficient?: boolean;
+  emo?: boolean;
+  powerFault?: boolean;
+  // 额外点位
+  extraDi?: ExtraPoint[];
+  extraDo?: ExtraPoint[];
+  extraAi?: ExtraPoint[];
+  extraAo?: ExtraPoint[];
+  customPoints?: CustomDevicePoint[];  // 自定义设备点位
+  selectedPresetName?: string;         // 区分点数相同但点位语义不同的预设（如 DET）
+}
+```
+
+22 种预设设备类型：Panel、Power、Alarm、EMO、LAU、TEST、SEI、DET、Gas Cabinet、VDB、VDP、VMB、VMP、VG、Heater、PT、CO2、SCR、EEF、PA、ACS、FM。
+
+DET 点位由 `TagNameGenerator.generateDETPoints()` 按 `selectedPresetName` 生成。除单模拟量、二段干接、一二段干接外，一二故障干接追加 `SF`（故障报警），预一二干接追加 `A0`（预报警），预一二故障干接同时追加 `A0` 和 `SF`。旧配置未保存预设名称时继续按 DI 点数兼容解析。
+
+### 5.4 设备信息导入类型
+
+```typescript
+interface ImportedDevice {
+  TagName: string;
+  comment: string;
+  deviceType: string;
+  name: string;
+  location: string;
+  cabinetName: string;
+  remark: string;
+}
+
+interface DevicePointAllocation {
+  cabinetName: string;
+  ioType: 'DI' | 'DO' | 'AI' | 'AO';
+  device: ImportedDevice;
+  startPoint: number;
+  endPoint: number;
+  ioAddresses: string[];
+  isNC?: boolean;           // DO 点位是否使用 NC 触点
+  emoNo?: boolean;           // 标记为 EMO NO 触点
+}
+
+// 设备类型写入优先级（数值越小越先写入）
+DEVICE_TYPE_PRIORITY: Record<string, number>
+// Panel:0 → Alarm:1 → EMO_NC:2 → EMO:2 → LAU:3 → ... → FM:20
+```
+
+### 5.5 电力拉线表类型
+
+```typescript
+interface PowerPanelMeta {
+  title: string;          // 表头标题（如 "4P 380/220V UPS&Normal Power..."）
+  panelName: string;      // 盘柜名称（Power Panel Name）
+  powerType: string;      // 供电类型（Power Type）
+  location: string;       // 位置（Location）
+}
+
+interface PowerLoadRow {
+  sourceRow: number;           // 原始行号（Excel 1-based）
+  name: string;                // 断路器编号（如 Q01）
+  poles: number | null;        // 极数
+  brand: string;               // 品牌
+  breakingCapacity: number | null;  // 分断能力 (kA)
+  ratedCurrent: number | null;     // 额定电流 (A)
+  kw: number | null;               // KW
+  rPhase: string;               // R 相负载
+  sPhase: string;               // S 相负载
+  tPhase: string;               // T 相负载
+  device: string;               // 设备名称
+  breakerModel: string;        // 开关型号
+  breakerParams: string;       // 开关参数
+  remark: string;              // 备注（线型文本）
+  outputLineTypeOverride?: string;  // 输出线型覆盖（用户在预览中手动修改）
+}
+
+interface PowerPanelSheet {
+  meta: PowerPanelMeta;
+  rows: PowerLoadRow[];
+  warnings: string[];
+}
+
+interface PowerCableImportResult {
+  fileName: string;      // 原始文件名
+  sheets: PowerPanelSheet[];
+  parsedAt: number;      // 解析时间戳
+}
+
+type IssueCategory = 'phase-mismatch' | 'core-mismatch' | 'needs-confirmation' | 'empty-linetype' | 'duplicate-device';
+```
+
+### 5.6 从站类型配置
+
+| PLC 类型 | 从站类型 | 说明 |
+|---------|----------|------|
+| 西门子 | ET200SP | 标准从站，新电位组可选勾选 |
+| 西门子 | ET200SP-HA | 高可用性，DI/DO/AI/AO 独立地址配置 |
+| 西门子 | ET200M | 与 ET200SP 规则相同，默认勾选新电位组 |
+| AB | 1756 | ControlLogix 系列 |
+| AB | 1794 | Flex 系列，DI/AI 端子奇偶分配 |
+
+### 5.7 模块类型常量
+
+| 类别 | 模块类型 |
+|------|----------|
+| 西门子 | IM, DI, DO, AI, AO |
+| AB 1756 | EtherNet/IP：1756-EN2TR。ControlNet：1756-CN2R、1756-CNB、1756-CNBR |
+| AB 1794 | EtherNet/IP：1794-AENTR。ControlNet：1794-ACN15、1794-ACNR15 |
+
+### 5.8 默认配置值
+
+| 参数 | 默认值 |
+|------|--------|
+| projectName | 'CS-GMS-TEST' |
+| slaveType | 'ET200SP' |
+| diModuleSize | 32 |
+| doModuleSize | 32 |
+| aiModuleSize | 16 |
+| aoModuleSize | 8 |
+| defaultFeature | 'NO' |
+| defaultDevice | 'DRY' |
+| defaultEquipment | 'Alarm' |
+| defaultLocation | '电气间' |
+| addressStrategy | 'standard' |
+| diStart | 0 |
+| doStart | 0 |
+| aiStart | 512 |
+| aoStart | 512 |
+| et200spHaDiStart | 0 |
+| et200spHaDoIStart | 4000 |
+| et200spHaDoQStart | 0 |
+| et200spHaAiStart | 512 |
+| et200spHaAoIStart | 4500 |
+| et200spHaAoQStart | 512 |
+
+## 6. 组件结构
+
+```
+src/
+├── App.tsx                          # 应用入口，加载 Zustand 持久化后渲染 MainPage
+├── main.tsx                         # React 根挂载
+├── index.css                        # 全局样式（Tailwind 指令）
+├── components/
+│   ├── ProjectSelector.tsx          # 项目选择器（新建/切换/复制/删除）
+│   ├── PLCTypeSelector.tsx          # PLC 类型选择器（含从站类型下拉）
+│   ├── ProjectConfig.tsx            # 项目信息配置
+│   ├── CabinetPanel.tsx             # 盘柜管理面板（拖放/剪切/复制/粘贴）
+│   ├── StationPanel.tsx             # 站点管理面板（拖放/剪切/复制/粘贴）
+│   ├── SlotTable.tsx                # 槽位配置表格（地址输入、冲突检测）
+│   ├── ParameterConfig.tsx          # 参数配置表单（模块容量、IO 地址配置）
+│   ├── ConfigPreview.tsx            # Config 表格预览
+│   ├── ConflictAlert.tsx            # 地址冲突自定义弹窗
+│   ├── BusyInteractionGuard.tsx      # 长任务期间的全局点击拦截与系统忙碌光标
+│   ├── ActionButtons.tsx            # 全局操作按钮组
+│   ├── DeviceTypeConfig.tsx         # 设备类型配置面板
+│   ├── ValveDeviceModal.tsx         # 阀门设备配置弹窗（VDB/VMB/VDP/VMP）
+│   ├── CustomDevicePointsModal.tsx  # 自定义设备点位配置弹窗
+│   ├── DeviceInfoImporter.tsx       # 设备信息导入组件
+│   ├── IODetailImporter.tsx         # IO 详情表导入组件
+│   ├── WiringDeviceConfig.tsx       # 信号拉线表设备接线配置
+│   ├── powerCable/
+│   │   └── ValidationTable.tsx      # 电力拉线表校验结果表格（Handsontable）
+│   └── tools/
+│       ├── ModbusCRC16.tsx           # Modbus CRC16 校验工具
+│       ├── PressureConverter.tsx     # 压力单位换算器
+│       ├── TemperatureConverter.tsx  # 温度单位换算器
+│       ├── TableToolGroup.tsx        # 表格工具组容器
+│       ├── MergeRowTool.tsx          # 行合并表格生成器（默认单列；剪贴板HTML使用0.5pt边框和8pt字号）
+│       ├── FormulaGeneratorTool.tsx  # 后缀公式生成器
+│       ├── PO415HCalculator.tsx      # 410-5H Code/Data 与 PO 资源估算
+│       ├── InTouchAlarmGroupTool.tsx # InTouch报警组多编码CSV/表格解析与React Flow层级展示
+│       ├── InTouchDriverTool.tsx     # AAcfg XML识别、Excel参数往返、DA转OI与安全同步
+│       ├── InTouchPowerListTool.tsx  # 电力负载表解析、最终HTML内嵌预览/全屏及单文件导出
+│       ├── Step7BlockTool.tsx        # STEP7 工具入口（DB、FC、自动组态）
+│       ├── IOSyncTool.tsx            # IO-List与STEP7 DI/DO注释同步
+│       ├── EMOSyncTool.tsx           # FC EMO网络地址同步与扩展
+│       ├── LAUSyncTool.tsx           # FC LAU三预设网络地址同步与扩展
+│       ├── DetectorFCSyncTool.tsx    # FC DET/DET_O2/DET_TAPE网络同步与扩展；数字报警点从IO J列映射到L输入，缺点回退DB5.DBX0.0并警告
+│       ├── GESyncTool.tsx            # FC GE/风机/门禁/广播网络同步与扩展
+│       ├── VGSyncTool.tsx            # FC VG/PSG网络同步与扩展
+│       └── IOTableGenerator.tsx      # IO 表生成器工具
+├── store/
+│   └── configStore.ts               # Zustand 状态管理（含剪贴板、设备类型、地址配置）
+├── export/
+│   ├── index.ts                     # 导出入口（generateWorkbook、exportWorkbook）
+│   ├── interfaces.ts                # SheetConfig、GeneratedSheet、SheetGenerator 接口
+│   ├── base/
+│   │   └── SheetGenerator.ts         # 抽象基类 BaseSheetGenerator
+│   ├── sheets/
+│   │   ├── TableInstructions.ts     # 表格说明 sheet
+│   │   ├── ConfigSheet.ts           # Config 表生成
+│   │   ├── IOPointStats.ts          # IO 点位统计 sheet
+│   │   ├── IODetailSheet.ts         # IO 详情表生成（每盘柜独立 sheet）
+│   │   ├── PowerCableTableInstructions.ts  # 电力拉线表说明 sheet
+│   │   └── PowerCableOverview.ts    # 电力拉线表总览 sheet
+│   ├── styles/
+│   │   ├── index.ts                 # 样式导出汇总
+│   │   └── common.ts                # 公共样式常量（边框、字体、对齐、填充色）
+│   └── tools/
+│       ├── TerminalProcessor.ts     # 端子命名处理器（策略模式）
+│       ├── AddressConflictChecker.ts # 地址冲突检测器
+│       ├── TagNameGenerator.ts      # 点位名称生成器（19 种设备类型）
+│       ├── DeviceInfoImporter.ts   # 设备信息导入器
+│       ├── IOSheetParser.ts        # IO 表解析器（已占用行检测）
+│       ├── PowerLoadParser.ts      # 电力负载表 Excel 解析器（表头、合并标签、设备删除线）
+│       ├── PowerListHtmlExporter.ts # 按PowerList模板结构生成可离线切换盘柜的单文件HTML，保留外部调用函数；盘柜名为合并标题行，元数据位于其下，cabinetData按盘柜集中保存meta与rows，SPARE行R/S/T仅原有数值转为0.00且空值保持为空，数值格式化为两位小数
+│       ├── DetectorFCSyncTool.tsx    # DET/DET_O2按预设读取PV与报警点；A0/A1/A2/SF映射至FC的L输入，缺失报警点回退DB5.DBX0.0并记录日志警告
+│       ├── PowerCableValidator.ts  # 电力拉线表校验器
+│       ├── PowerCableExporter.ts   # 电力拉线表 Excel 导出器
+│       └── CableTypeParser.ts      # 线缆型号解析器（芯数/双拼/自动展开）
+├── lib/
+│   ├── utils.ts                     # 通用工具函数
+│   └── electronExport.ts            # Electron 环境导出适配
+├── hooks/
+│   └── useTheme.ts                  # 主题 hook
+├── pages/
+│   ├── MainPage.tsx                 # 主框架页面（侧边导航 + 路由 + 帮助文档 + 反馈）
+│   ├── ConfigPage.tsx               # 模块配置页面
+│   ├── IOTablePage.tsx              # IO 详情表页面
+│   ├── SignalTablePage.tsx          # 信号拉线表页面
+│   ├── PowerCablePage.tsx           # 电力拉线表页面
+│   ├── PointCheckPage.tsx            # 设备点位、IO表、PLC通讯两阶段核对页面
+│   └── EngineerToolsPage.tsx       # 工程师小工具页面
+└── types/
+    ├── index.ts                    # 核心类型（PLCConfig、DeviceTypeConfig、AddressCalculator）
+    ├── import.ts                    # 设备信息导入类型（ImportedDevice、DevicePointAllocation）
+    └── powerCable.ts               # 电力拉线表类型
+```
+
+## 7. 状态管理接口
+
+### 7.1 Store 方法列表（configStore）
+
+| 方法名 | 功能说明 | 参数 |
+|--------|----------|------|
+| setPLCType | 设置 PLC 类型 | plcType: 'siemens' \| 'ab' |
+| setSlaveType | 设置从站类型 | slaveType: SlaveType |
+| setProjectName | 设置项目名称 | name: string |
+| setModuleSize | 设置模块容量 | type: 'di' \| 'do' \| 'ai' \| 'ao', size: number |
+| setAddressStrategy | 设置地址策略 | strategy: 'standard' \| 'et200sp-ha' |
+| setEt200spHaAddresses | 设置 ET200SP HA 地址 | addresses: object |
+| addCabinet | 添加盘柜 | 无 |
+| removeCabinet | 删除盘柜 | cabinetId: string |
+| updateCabinetName | 更新盘柜名称 | cabinetId: string, name: string |
+| updateCabinetLocation | 更新盘柜位置 | cabinetId: string, location: string |
+| updateCabinetCPUOnly | 更新盘柜仅 CPU 属性 | cabinetId: string, isCPUOnly: boolean |
+| moveCabinet | 移动盘柜位置 | fromIndex: number, toIndex: number |
+| copyCabinet | 复制盘柜 | cabinetId: string |
+| cutCabinet | 剪切盘柜 | cabinetId: string |
+| pasteCabinet | 粘贴盘柜 | atIndex: number |
+| addStation | 添加站点 | cabinetId: string |
+| removeStation | 删除站点 | cabinetId: string, stationId: string |
+| moveStationUp | 上移站点 | cabinetId: string, stationId: string |
+| moveStationDown | 下移站点 | cabinetId: string, stationId: string |
+| moveStation | 移动站点位置 | cabinetId: string, fromIndex: number, toIndex: number |
+| copyStation | 复制站点 | cabinetId: string, stationId: string |
+| cutStation | 剪切站点 | cabinetId: string, stationId: string |
+| pasteStation | 粘贴站点 | cabinetId: string, atIndex: number |
+| addSlot | 添加槽位 | cabinetId: string, stationId: string |
+| removeSlot | 删除槽位 | cabinetId: string, stationId: string, slotId: string |
+| updateSlotModuleType | 更新槽位模块类型 | cabinetId: string, stationId: string, slotId: string, type: string |
+| updateSlotNewPotentialGroup | 更新新电位组勾选 | cabinetId: string, stationId: string, slotId: string, value: boolean |
+| moveSlot | 移动模块位置 | cabinetId: string, stationId: string, fromIndex: number, toIndex: number |
+| copySlot | 复制模块 | cabinetId: string, stationId: string, slotId: string |
+| cutSlot | 剪切模块 | cabinetId: string, stationId: string, slotId: string |
+| pasteSlot | 粘贴模块 | cabinetId: string, stationId: string, atIndex: number |
+| reorderConfigs | 重新排序 PLC 配置 | fromIndex: number, toIndex: number |
+| createNewConfig | 创建新项目 | projectName: string |
+| selectConfig | 切换项目 | configId: string |
+| saveConfigAs | 另存为新项目 | newName: string |
+| deleteConfig | 删除项目 | configId: string |
+| loadConfig | 加载配置 | config: PLCConfig |
+| saveToLocalStorage | 保存到本地存储 | 无 |
+| loadFromLocalStorage | 从本地存储加载 | 无 |
+| resetConfig | 重置配置 | 无 |
+| recalculateAllAddresses | 重新计算所有地址 | 无 |
+
+## 8. 核心功能实现
+
+### 8.1 地址计算逻辑
+
+```
+标准地址计算：
+DI/DO地址计算：
+1. 起始地址可配置（默认 0）
+2. 每个模块占用地址数 = 模块点数 / 8
+3. 结束地址 = 起始地址 + 占用地址数 - 1
+4. 下一模块起始地址 = 当前模块结束地址 + 1
+
+AI/AO地址计算：
+1. 起始地址可配置（默认 512）
+2. 每个点占用 2 个地址
+3. 每个模块占用地址数 = 模块点数 × 2
+4. 结束地址 = 起始地址 + 占用地址数 - 1
+5. 下一模块起始地址 = 当前模块结束地址 + 1
+
+IM/通信模块：
+- 不占用地址。ET200SP 标准从站的 IM 使用槽位 0；ET200SP HA 的两个冗余 IM 依次使用物理槽位 0、1，普通 I/O 模块从槽位 2 开始。旧 Config 表导入时按同一规则归一化历史重复的 IM 槽位号
+- 起始地址和结束地址显示为空(--)
+- AB 通信模块按所选系列和协议筛选，旧表中的历史型号可读回并在配置中显示。
+
+ET200SP HA IO模式地址计算：
+1. DI 模块 I 区：起始地址（默认 0），占用 = 点数/8×2
+2. DO 模块 I 区：起始地址（默认 4000），占用 = 点数/8
+3. DO 模块 Q 区：起始地址（默认 0），占用 = 点数/8
+4. AI 模块 I 区：起始地址（默认 512），占用 = 点数×2 + 点数/8
+5. AO 模块 I 区：起始地址（默认 4500），占用 = ceil(点数/8)
+6. AO 模块 Q 区：起始地址（默认 512），占用 = 点数×2
+```
+
+### 8.2 端子命名规则
+
+```
+基础规则：
+- 24V 供电端子：X[x]:[y]:24V
+- 0V 供电端子：X[x+1]:[y]:0V
+- [x] 为端子排编号，偶数为 24V，奇数为 0V
+- [y] 为点位编号，24V 最大 10，0V 允许超过 10
+- 24V 换组时，0V 必须同步换组
+
+AB PLC 1756 从站：
+- DI: X2:1:24V, X2:2:24V... → X3:1:0V, X3:2:0V...
+- DO: X4:1:24V, X4:2:24V... → X5:1:0V, X5:3:0V...（每 32 点+1 个 0V）
+- AI: X6:1:24V, X6:2:24V... → X7:1:0V, X7:3:0V...
+- AO: 不需要额外 24V 供电
+
+AB PLC 1794 从站：
+- DI: X2:2:24V, X2:4:24V...（奇数模块用，偶数端子用）→ X3:1:0V, X3:2:0V...
+- DO: X4:1:24V, X4:2:24V... → X5:1:0V, X5:3:0V...
+- AI: X6:2:24V, X6:4:24V... → X7:1:0V, X7:3:0V...
+- AO: 不需要额外 24V 供电
+
+西门子 ET200SP/ET200SP-HA 从站：
+- DI: X2:1:24V, X2:2:24V...（勾选新电位组时额外占用）
+- DO: X4:1:0V（勾选新电位组）或 空（不勾选）→ X5:1:0V, X5:2:0V...
+- AI: X6:1:24V, X6:2:24V... → X7:1:0V, X7:2:0V...
+- AO: 不需要额外 24V 供电
+
+西门子 ET200M 从站：
+- 规则与 ET200SP 相同
+- 所有模块默认勾选新电位组
+```
+
+### 8.3 端子处理器架构
+
+```
+策略模式实现：
+- TerminalProcessor: 主处理器，根据 PLC 类型和从站类型选择策略
+- AB1756Strategy: AB PLC 1756 从站策略
+- AB1794Strategy: AB PLC 1794 从站策略
+- SiemensET200SPStrategy: 西门子 ET200SP/ET200SP-HA 策略
+- SiemensET200MStrategy: 西门子 ET200M 策略（继承 ET200SP，强制新电位组）
+
+核心方法：
+- generate24V(ioType, moduleIndex, newPotentialGroup): 生成 24V 端子命名
+- generate0V(ioType, moduleIndex, newPotentialGroup, moduleSize): 生成 0V 端子命名
+
+点位超 10 处理：
+- 24V 点位超过 10 时，切换到下一组端子排（x+2）
+- 0V 点位允许超过 10，不换组
+- 24V 换组时，0V 同步换组
+```
+
+### 8.4 站点编号规则
+
+- 站点编号跨盘柜连续递增
+- 第一个盘柜的站点编号从 1 开始
+- 后续盘柜站点编号延续前一个盘柜的最大编号
+- CPU 盘柜的站点不参与编号
+
+### 8.5 Excel 导出架构（SheetGenerator 策略模式）
+
+```
+基类：BaseSheetGenerator（export/base/SheetGenerator.ts）
+- 抽象方法 generate(config: SheetConfig): GeneratedSheet
+- 子类实现 getName() 和 generate()
+
+接口：SheetGenerator（export/interfaces.ts）
+- getName(): string
+- generate(config: SheetConfig): GeneratedSheet
+
+SheetConfig：
+- appConfig: PLCConfig
+- workbook: WorkBook
+- plcIndex?: number
+- totalPLCs?: number
+
+导出流水线（export/index.ts → generateWorkbooks）：
+1. TableInstructions 生成表格说明 sheet
+2. ConfigSheet 生成 Config 表（支持多 PLC 合并）
+3. IOPointStats 生成 IO 点位统计 sheet
+4. IODetailSheet.generateAllCabinetSheetsForAllPLCs() 生成各盘柜 IO 详情 sheet
+5. IODetailSheet.injectDeviceData() 注入设备信息到 IO 详情 sheet
+
+样式系统（export/styles/）：
+- common.ts: 公共样式常量（边框、字体 SimSun/11pt、对齐方式、填充色）
+- 支持合并单元格样式、新电位组高亮色
+- 使用 xlsx-js-style 库实现单元格级样式
+
+带设备信息的导出（单PLC兼容入口 `generateWorkbookWithDeviceData`，多PLC入口 `generateWorkbooksWithDeviceData`）：
+1. IO详情表页面始终传入 Zustand 中的完整 `configs`，Config、IO点位统计和盘柜详情Sheet覆盖项目中的全部PLC
+   - `generateWorkbookWithDeviceData` 仅作为单PLC兼容入口，内部代理到多PLC入口；IO新增使用 `generateWorkbooksWithDeviceData`
+   - 多PLC导出前校验全部盘柜（包括仅CPU盘柜）的标准化名称唯一；重名时中止，防止设备归属和后续维护冲突
+2. 先自动为每个盘柜生成 Panel 设备点位（盘柜报警/开门/温度）
+   - 当基于已有 IO 表生成时，检测旧表已包含 Panel 点位的盘柜并跳过，避免重复
+   - 新增盘柜（旧表中无 Panel 点位）仍正常生成 Panel 点位
+3. 按设备类型配置顺序排序后注入 IO 详情表
+   - 优先级映射包含设备别名（GC/GR/BSGS/BSGR → Gas Cabinet），确保别名设备排序正确
+   - 同一盘柜内优先级相同的设备按设备点位表中的原始行顺序排序；辅助点位（如 LAU TEST、VMB AEXP、EMO NC/NO）继续沿用各自既有生成规则
+4. 自动检测点位溢出
+   - 未导入旧 IO 表时，按盘柜所属 PLC 的模块容量计算可用点数
+   - 已导入旧 IO 表时，调用 DeviceInfoImporter.checkOldSheetOverflow()，按旧表各 IO 类型实际空余点位数校验新设备
+5. 盘柜名称匹配使用标准化规则：统一转小写，并将连字符替换为下划线、合并连续下划线，实现忽略大小写与连字符/下划线差异的容错匹配
+6. 备注包含"非IO"的设备跳过点位分配，不写入 IO 详情表
+7. 如提供已有 IO 表数据（existingData），先通过 restoreExistingData 将旧数据回写到新模板
+   - 旧数据按 IO 地址（J列）匹配定位，回写 O-T 列设备数据和 Feature 列（NC 标记）
+   - 回写后 injectDeviceData 的 isRowOccupied 检查能识别已占用行，新设备写入真正的空位
+```
+
+### 8.6 Config 表格生成
+
+每套 PLC 使用 `stationProtocol` 标记从站协议，通信槽使用 `imIpAddress` 或 `stationNumber` 保存地址。`StationCommunication` 统一解析协议、校验地址及生成 Config 标题。通讯行继续使用 end address 后的现有行，只填写通信槽对应列。行名由模板契约提供，站号写为数值且保留 0。旧 Config 先按标题或通讯行识别协议，缺少协议记录时 Siemens 默认 PROFINET，AB 仅含 ControlNet 适配器时推断 ControlNet，其余默认 EtherNet/IP。PROFINET 只有一个 `imIpStart`。旧 JSON 和旧 Config 的 HA 地址恢复到同一个 /24 子网，优先保留该子网内的手填地址。跨网段地址保留末段或使用空闲地址，地址耗尽时留空。导入的 PROFINET 地址按手填值恢复。
+
+```
+Excel 格式：
+1. 单 sheet 命名为 "Config"（多 PLC 合并时也只有一个 Config sheet）
+2. 盘柜名称在第一列，位置在第二列
+3. 每个站点占用 6 行（站点名、Slot NO.、start address、Module Type、end address、空行）
+4. 盘柜之间用空行分隔
+5. 模块类型显示为 DI-01、DO-01、AI-01 等格式
+6. 双地址模块（ET200SP HA 模式）在同一单元格显示 I 区地址和 Q 区地址
+```
+
+### 8.7 IO 详情表与设备信息
+
+```
+IO 详情表结构（每盘柜一个 sheet，27 列）：
+- 基础信息：SN、盘柜、站点、模块类型、地址等
+- 设备信息：TagName、注释、设备类型、设备名称、位置等
+- 端子信息：24V/0V 端子命名
+- 使用点位统计公式（SUMPRODUCT+LEN(TRIM)）
+
+设备信息导入流程：
+1. DeviceInfoImporter 读取 Excel（按 IMPORT_TEMPLATE_HEADERS 列映射）
+2. 校验必填字段、设备类型是否已知，并在全部PLC中匹配盘柜；容量和分配参数取盘柜所属PLC配置
+3. 备注包含"非IO"的设备跳过点位分配，不占用 PLC IO 点数
+4. 按 DevicePointAllocation 分配点位到各盘柜
+5. OverflowCheckResult 检测点位溢出
+6. 按设备类型配置顺序写入，优先级映射包含别名（GC/GR/BSGS/BSGR → Gas Cabinet）；同一盘柜内同类型设备按设备点位表原始行顺序写入
+7. 多PLC含设备导出要求全部盘柜（包括仅CPU盘柜）名称标准化后全局唯一，否则中止生成
+
+点位名称生成（TagNameGenerator）：
+- 按设备类型分派生成函数（generateValveDevicePoints、generateEMOPoints 等）
+- 阀门设备根据配置类型（干接点/以太网）和 PT 模式生成不同点位
+- EMO 设备支持 NC/NO 双触点分配
+
+IO 表解析（IOSheetParser）：
+- 解析已导出的 IO 详情 Excel，提取已占用行
+- 构建 OccupiedRowMap（按 IO 地址排序后的索引位图）和 ExistingSheetData（已占用行的设备列数据）
+- `ParsedConfigFromSheet.plcs[]` 按Config中的每个PLC标题区块保存独立的 `plcInfo`、`cabinets` 和 `moduleSizes`；旧的单PLC字段仅作为兼容视图
+- `parseModuleSizesForAllPLCsFromStats()` 结合IO点位统计与各PLC盘柜归属，分别解析每套PLC的DI/DO/AI/AO模块点数
+- 固定 Sheet（表格说明、Config、IO点位统计）自动跳过，不产生未匹配警告
+- 设备信息导入时跳过已占用行，实现追加写入
+- Siemens IO 详情表的 STATION/SLOT、由其派生的接线编号和 DO 的 TB 编号按每站实际 I/O 模块顺序从 1 计数。Slot No. 和 Config 表仍显示物理槽位。
+- restoreExistingData 优先按 STATION/SLOT、IO 类型和地址回写旧表数据；旧表的 STATION/SLOT 不一致时，唯一的 IO 类型+地址匹配可兼容恢复旧业务数据
+
+IO新增多PLC配置恢复（ModuleConfigGenerator / ConfigFromIOPage）：
+1. `ModuleConfigGenerator.buildPlansForAllPLCs()` 按 `ParsedConfigFromSheet.plcs[]` 拆分旧点位、设备和盘柜，优先按PLC名称匹配现有配置，再按顺序匹配
+2. 每套PLC使用自己的从站类型、模块点数和Config槽位结构重建；ET200SP HA 的冗余 IM 槽位归一为 0、1，I/O 槽位从 2 起；匹配到的现有仅CPU盘柜保留，但不生成IO详情Sheet
+3. `configStore.loadConfigs()` 校验全部盘柜名称全局唯一后，原子替换Zustand中的整套 `configs`，并将第一套PLC设为当前活动配置
+4. 旧表PLC数量与当前配置不同时，以旧表解析出的PLC集合为准；旧表外的PLC不会自动合并保留
+5. 导入新增设备后调用 `generateWorkbooksWithDeviceData()`，旧点位恢复、新点位分配、容量校验和最终导出均覆盖全部PLC
+```
+
+### 8.7.1 点位核对流程
+
+```
+PointCheckPage 数据流：
+1. parseBaseline 保留全部有效设备行及原始备注，并通过 nonIo 标志区分备注为“非IO”的设备；非IO行不进入IO阶段
+2. parseIo 遍历业务Sheet，按O:R删除线规则过滤取消点位，并保留Sheet名称、1-based源行号和标准契约 J 列 IO 绝对地址
+3. ioSummary 先按设备类型与设备名称执行正向核对；备注解析直接复用 DeviceInfoImporter 的“带测试按钮”“带扩充口气动阀”和“[X]进[Y]出”规则，其中 LAU 派生的 TEST 行按原 LAU 归集；凡进入匹配集合的IO行，其 Sheet+行号写入 matchedIoRows
+4. 正向核对全部结束后再反向遍历IO；有R值、非Panel且不在matchedIoRows中的源行标记为extra，空R沿用missing且不重复报告
+5. IO的missing、duplicate、extra、cabinetMismatch任一非零都会阻止PLC阶段
+6. plcSummary 先建立正向 B→IO O、B→IO R、B→非IO设备名称三层匹配；均未找到的通讯行标记为extra，唯一非IO匹配可通过，重复非IO名称标记为duplicate
+7. parsePlc 在每个通讯 Sheet 的标题行动态查找 `IO-LIST-Tagname` 和 `PLC-Tagname` 列；保留该点位行 PLC-Tagname 原值、来源行号和 IO-LIST 点位，不假定 PLC-Tagname 固定为 C/E 列。PLC结果的结构体来源直接使用该行 PLC-Tagname，不使用 Sheet 首行标题代替
+8. plcSummary 再逐条反向检查普通 IO 源行，先以 R→PLC B，未找到时再以 O→PLC B；`Panel` 与 `Power` 盘柜点位跳过，两次均失败的普通 IO 行标记为extra，并在结果中保留 io-to-plc 方向、IO J 地址、Q/R/O源值以及命中的通讯来源。来源统一拼接：PLC→IO 为 `通讯Sheet｜该点位行PLC-Tagname`，IO→PLC 为 `IO盘柜Sheet｜J列IO地址`。PLC正向索引同样不收录Panel/Power IO行；若通讯B只对应盘柜点位，则作为已忽略项处理
+9. ResultDetails 使用只读 Handsontable；过滤器、表头下拉菜单和多列排序均启用。IO结果把来源拼接为 `Sheet｜J列IO地址`；PLC结果以核对方向区分通讯表源行与IO表源行，PLC→IO来源拼接为 `通讯Sheet｜该点位行PLC-Tagname`（如`DET01｜DET003`、`GC&VDB&VMB_1｜GE0016`），IO→PLC来源拼接为 `IO盘柜Sheet｜J列IO地址`，不再单独显示 PLC-Tagname 列
+
+匹配键统一经过NFKC、空白清理、连字符转下划线和大写处理；IO反向核对使用源Sheet+行号身份，不以标准化点位文本去重，确保相同R/O值的不同Excel行仍可独立追踪。
+```
+
+### 8.8 信号拉线表
+
+```
+信号拉线表页面当前功能：
+- WiringDeviceConfig: 19 种设备类型接线配置表格（线型、公共端、预设配置）
+- 支持添加自定义设备类型、导入导出接线配置 JSON
+- 导入 IO 详情表 Excel，提取设备 IO 信息
+- 展示盘柜数、设备数和 DI/DO/AI/AO 导入统计
+- 根据接线配置 + IO 数据生成信号拉线表 Excel（待开发，当前按钮仅显示提示）
+```
+
+### 8.9 电力拉线表校验逻辑
+
+```
+校验流程：
+1. PowerLoadParser 解析 Excel，每个 Sheet 对应一个配电盘柜
+2. 遍历所有 Panel 的所有行
+3. 跳过 Q01（盘柜总空开）和 SPARE（预留点位）
+4. 设备名称重复检测（STS/UPS/MP 豁免）
+5. 线型为空检测（STS/UPS/MP 盘柜跳线允许为空）
+6. 空开 P 数与 R/S/T 相列一致性校验
+   - 三相（3P/4P）：R/S/T 应恰好 3 个非空值
+   - 单相（1P/2P）：R/S/T 应恰好 1 个非空值
+   - P 数异常或为空：直接报错
+7. 线缆芯数与空开类型匹配校验
+   - 三相空开期望 5 芯（3 相+1 零+1 地）
+   - 单相空开期望 3 芯（1 相+1 零+1 地）
+   - CableTypeParser 解析线型，支持多段拼接和双拼线
+8. 自动展开逻辑：三相 3/4P 空开 + 1 芯主电缆（非接地线）且线径 ≥ 25mm² 时自动展开为 *4，无接地线段时自动添加「+接地*1」
+9. 线径 < 25mm² 时的 1 芯主电缆：标记为「待确认」（needs-confirmation），不阻断导出，建议用户确认是否需要展开为 *4
+
+校验结果处理：
+- 同种类型合并分组（category + poles + lineType）
+- ValidationTable 使用 Handsontable 展示，支持类别标签筛选
+- 修正后重新校验（revalidateAfterFix）
+- 跳过校验导出：空线型（empty-linetype）和相列不匹配（phase-mismatch）阻断导出，芯数不匹配（core-mismatch）和待确认（needs-confirmation）不阻断
+
+输出预览：
+- generateOutputPreview() 筛选双拼/自动展开条目
+- 相同原始线型合并为一行，可编辑输出线型
+- 修改同步到所有合并条目
+```
+
+### 8.10 拖放功能实现
+
+```
+拖放支持层级：
+1. PLC 层级：PLC 下拉弹窗中拖动排序
+2. 盘柜层级：拖动盘柜 grip 图标重新排序
+3. 站点层级：拖动站点 grip 图标重新排序
+4. 模块层级：拖动模块 grip 图标重新排序
+
+交互规则：
+- 拖动仅响应 grip 图标位置（GripVertical 图标）
+- 拖动过程中显示半透明效果
+- 目标位置显示高亮边框提示
+- 拖动完成后自动重新计算地址
+```
+
+### 8.11 剪切/复制/粘贴功能实现
+
+```
+功能范围：
+1. 模块级：支持复制、剪切、粘贴单个模块
+2. 站点级：支持复制、剪切、粘贴整个站点（含所有模块）
+3. 盘柜级：支持复制、剪切、粘贴整个盘柜（含所有站点和模块）
+
+跨层级规则：
+- 模块：支持跨站点、跨盘柜粘贴
+- 站点：支持跨盘柜粘贴
+- 盘柜：仅支持同一 PLC 内粘贴
+
+跨 PLC 限制：
+- 剪切/复制的对象记录源 PLC ID
+- 粘贴时检查目标 PLC 是否与源 PLC 相同
+- 不同 PLC 之间禁止粘贴
+
+粘贴位置规则：
+- 粘贴到右键点击位置的后一行
+- 剪切操作会在粘贴时删除原位置对象
+- 粘贴后自动重新计算地址
+- 复制后可多次粘贴，直到下次复制/剪切
+
+右键菜单规则：
+- 仅在对应行区域响应右键点击
+- 菜单选项根据剪贴板内容动态禁用/启用
+- 剪切操作后对象仍保留，直到粘贴完成
+```
+
+### 8.12 配置导入导出
+
+```
+JSON 格式：
+- 包含完整 PLCConfig 对象
+- 包含所有盘柜、站点、槽位信息
+- 包含创建时间和更新时间
+
+导入流程：
+1. 用户选择 JSON 文件
+2. 解析文件内容
+3. 验证数据结构
+4. 添加到项目列表
+
+导出流程：
+1. 获取当前项目配置
+2. 序列化为 JSON 字符串
+3. 创建 Blob 对象
+4. 触发文件下载
+```
+
+### 8.13 STEP7 DB 注释同步工具
+
+```
+IO注释同步：
+- IO详情表O:T任一非空视为占用；O:R任一单元格带删除线视为取消，S:T删除线不参与取消判断
+- 取消点位仅清空对应DI/DO声明的行尾注释；STRUCT声明和BEGIN初值赋值保持不变，未使用点位同样保留声明及空行尾注释
+- Excel以cellStyles和bookFiles模式读取，并通过restoreImportedStrikethrough恢复导入文件中的字体删除线
+
+DET/UDT注释写入：
+- DET通讯Sheet按B:E判断，UDT通讯Sheet按B:D判断；范围内任一单元格带删除线时将该PLC-Tagname映射为空注释
+- DET严格校验B2=IO-LIST-Tagname、E2=PLC-Tagname；UDT严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname
+- DET使用E/F列、UDT使用C/D列确定结构体名称及实际DB；源码中对应已有DB数量不足时，从同结构模板复制缺失声明和该结构体的全部BEGIN初值
+- 缺失声明只插入对应DB的外层END_STRUCT之前，缺失初值只插入END_DATA_BLOCK之前；DATA_BLOCK、TITLE、属性、STRUCT、BEGIN、END_DATA_BLOCK及块间文本保持原样
+- 补齐范围以源码已有DB为边界；通讯表中的其他DB不创建、不修改并记录为跳过，新增完整DB仍走带编号确认的安全扩展流程
+- DET/UDT 确认扩展后只保存待执行的扩展参数，不克隆源码、不执行注释写入，也不展示可复制/下载结果；再次点击“写入注释”后才一次性执行 DB 扩展、声明/初值补齐与注释同步并生成最终文本
+- 所有DB工具的删除线点位均输出空行尾注释`//`，以清除源码旧注释；删除线结构体的声明及初值仍保留，其他有效映射按PLC-Tagname精确匹配
+```
+
+### 8.14 410-5H PO 资源估算工具
+
+工程师工具导航两行共用 `grid-cols-8`，第一行八个工具等宽，第二行依次为 410-5H PO、InTouch、STEP7。PO 沿用原计算基数及内部组件文件名，仅更正展示名称。
+
+`AsciiConverter.tsx` 保存当前输入源及原文，派生其他四个字段；`parseAscii` 严格校验完整数位及标准 ASCII 0–127 范围，拒绝 Unicode、非法数位和越界值，空输入清空全部结果。文本空白参与编码；数值空白/逗号/分号作为分隔符，二/八/十六进制输出分别补齐 8/3/2 位，解码保留控制字符。
+
+`PO415HCalculator.tsx` 为纯前端计算组件，不修改项目配置或 Excel 文件。计算流程如下：
+
+组件内置完整的 A1:S19 工作表数据，与项目模板 `模板文件/PO数量对照表.xlsx` 一致，不在运行时加载外部工作簿。查看按钮在“PO 估算结果”标题行；点击后以模态浮层使用项目内 Handsontable 展示，只读且不联动/高亮当前计算数据，不改变底层页面布局。显示范围保留 Code/Data 双层轴标题、1–16索引、两侧 Mbyte/Kbyte 单位、所有16×16数值和空白单元格。A1:S19 每格样式按源 Excel 样式 ID 映射：粗体灰色表头、灰色行索引、白色未填充单元格，以及 `#F5B482` 橙色、`#C8E5B3` 绿色、`#D4F4F2` 青色矩阵区域；字体按视口缩放，弹窗列宽自适应且一次显示完整表格。
+
+- 先计入固定 CS 预留 Code 312382 byte、Data 154236 byte；侦测器按所选 `DET_SUB_5_3`、`DET_SUB_5_5` 或 `DET_SUB_10_10` 取 Code 基数 482、526、746，Data 基数固定为 57。
+- 每满 80 个侦测器增加 1 个 DET 资源单元；EMO、报警灯、阀门输出、VG、PT/HT 分别按组件内定义的 Code/Data 基数累加。
+- 设备资源与 CS 资源合计后应用 CFC 预留：Code ×1.30、Data ×1.40；结果分别除以 1024 并向上取整为 Kbyte。
+- Code/Data 使用 `PO数量对照表.xlsx` 的 16×16 双维度档位（1024~16384 Kbyte）查矩阵 PO；IO 模块增加 `ceil(模块数/5)` 个 PO，通讯从站每个增加 4 个 PO。数学模型参考 PO 加上这两项额外预留后，与矩阵 PO 比较取较大值作为最终预估 PO，不再将额外预留直接叠加到矩阵 PO。
+- 同时按数学模型计算独立参考值：`许可 PO 数 ≈ 51 × (Code_MB + Data_MB) − 12`，其中 MB 使用 CFC 预留后的实际 Code/Data byte 换算，不替代矩阵查表结果。
+- 超过对照表最大档位时使用最大档位并提示人工复核；CFC 预留误差较大，页面明确要求以实际编译与授权结果为准。
+
+### 8.15 STEP7 FC 处理工具
+
+所有读取 IO-List 的 STEP7 工具共用 PLC 选择上下文：导入后解析 Config/IO点位统计，单 PLC 自动选择，多 PLC 必须选择；解析器只扫描所选 PLC 的盘柜 Sheet，兼容 `_IO` 后缀和 `-`/`_` 规范化。通讯表与 IO-List 的选择相互独立，DET_TAPE 不读取 IO-List。
+
+全部 STEP7 DB/FC 工具的详细列契约、固定编号、源码修改范围、改号影响和未来联锁解析架构见 [`docs/STEP7块工具详细设计.md`](./STEP7块工具详细设计.md)。本节保留功能摘要；涉及 DB/FC 编号、SPARE 引用、通讯 C/D 联锁列或接口容量的改动时，以专项文档作为实施检查表。
+
+STEP7 工具主页将 DB、FC 和自动组态作为同级入口。`AutoConfigTool` 从 Zustand 读取目标 PLC。内置 `Step7AutoHw.cfg` 用于 410-5H + ET200SP HA 单子网 PROFINET。BUS 项目使用上传的 CFG 底稿。上传后按 IOSUBSYSTEM 和 IOADDRESS 选择从站母版，沿用 CPU、子网及非目标从站记录，校验 HA PROFINET 的 IM 共用同一子网。模块优先在所选从站中按类型和点数匹配，也可来自同一 I/O 系统同型号、同版本的从站。生成前校验地址范围，复制原参数与子槽并迁移 I/Q 地址。导出前回读检查生成的从站、物理槽位及 I/Q 地址冲突。完整契约见 [STEP 7 CFG 工作流](./STEP%207%20CFG.txt)。
+
+```
+侦测器处理块：
+
+- DET FC 每次生成成功或失败后，Electron 主进程将日志以 UTF-8 TXT 写入 `app.getPath('userData')/logs/detector-fc`；页面提供打开按钮，交由系统默认文本程序查看。浏览器开发模式会下载日志文件并提供打开链接。日志包含输入文件名、所选 PLC、处理配置、统计以及警告/错误，不包含粘贴的源码或工作簿内容。
+
+STEP7 DB/FC 其他处理工具由 `Step7ToolLogBridge` 观察工具页面的处理日志和错误信息，汇总后通过 Electron IPC 写入 `app.getPath('userData')/logs/step7/<category>`，页面提供系统默认程序打开入口；浏览器模式下载 TXT 并提供打开链接。按 DB IO、DET、UDT 和 FC DET、EMO、LAU、GE、VG、PT/HT 分目录管理，Electron 主进程仅接受白名单类别和匹配类别的文件名。
+- 解析一个或多个 FUNCTION FC ... END_FUNCTION；普通 DET 与 DET_O2 可混合，DET_TAPE 必须独立处理
+- 通讯表 B/E/F 列提供 IO TagName、结构体名称和 DB-起始字节；外层 FC、DET 引用、SPN_LO/SPN_HI 均由 F 列驱动
+- 普通 DET/DET_O2 从 IO-List O/J/P 列读取 PIW、I 位和 _PV Description；`_A0/_A1/_A2/_SF` 分别映射到 `ALM0_IN/ALM1_IN/ALM2_IN/FLT_IN` 的 L 输入。预设所需数字报警点缺失时使用 `DB5.DBX 0.0` 并记录警告；PV 缺失、O:R 删除线、重复或已匹配地址非法整次中止
+- 内部 FC 下拉同步 CALL 接口数量；氧气可使用 FC109；网络按每个外层 FC 80 个容量上限扩展
+- TAPE 额外使用 A:F 对照表和模式2切换，不读取 IO-List，TITLE 注释直接使用通讯表 B 列；区域隔离表可选且空值恢复 DB5.DBX 46.0–46.3。两个下载模板均将格式化数据Sheet置于第一位、说明Sheet置于第二位，数据Sheet第二行使用固定标记并由解析器跳过
+
+EMO处理块：
+- 以 CALL FC 111 的 EMO 参数识别网络
+- 从通讯点表和IO-List读取NC/NO地址并固定转换为DB3绝对地址
+- 通讯表IO-LIST-Tagname为空或带删除线时删除对应网络，缺失有效编号按模板扩展
+
+LAU处理块：
+- 以 CALL FC 201 的 LAU := DB14.LAUxxx 参数识别网络
+- 通讯点表严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname，LAU编号从001连续
+- 红蜂鸣合并、红黄蜂鸣、绿灯独立三种预设来自LAU设备类型配置；点位TagName和Description后缀由TagNameGenerator生成
+- Q点地址从IO详情表J列读取并固定转换为DB4；TITLE使用排除预设点位后缀后的Description
+- TEST_DI优先从IO详情表对应LAU的TEST点位J列读取I地址并转换为DB3；找不到TEST点位时使用DB5.DBX 0.0
+- 提供测试按钮常闭选项；默认测试输入使用`A DB3.DBX...`，勾选后改为`AN DB3.DBX...`，并保持后续`= L 0.5`不变
+- DB14结构体地址按LAU编号计算：LAU001.G=DB14.DBX32.6，每个LAU递增18字节；BUZZER结构体点相对G偏移12bit
+- 通讯表B列为空或带删除线时删除网络；缺失有效网络复用源码模板扩展，所选预设要求的Q点不完整时中止生成
+
+GE处理块：
+- 同时解析STL/TXT、STEP7通讯点表和IO-List；源码允许包含多个FUNCTION FC块，逐个更新并补齐，网络内部固定CALL FC 211
+- 先从源码网络结构体编号识别GE、风机、门禁、广播类别，只读取和处理源码已出现类别的通讯Sheet；源码未出现类别不得新增网络或外层FC
+- 通讯Sheet支持GC/GR/BSGS/BSGR/VDB/VMB/VDP/VMP、风机、门禁、广播；严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname
+- 通讯B/C/D列分别读取IO TagName、结构体编号和实际DB引用；D列兼容DB100与DB100-8格式，只提取DB号用于GE := DBx.结构体
+- GE编号固定为GE0001起四位连续，每250个分配到FC212起外层FC（GE0001–GE0250为FC212，GE0251–GE0500为FC213），以避免单个FC存储器溢出；GE使用到FC219后跳过预留的FC220–FC222并从FC223继续。FAN固定三位并写入FC220，MJ/ACS保留原编号并写入FC221，GB/PA/PAS保留原编号并写入FC222
+- B列为空或带删除线时删除对应网络，后续编号继续保留；VDB/VMB/VDP/VMP自动归入阀箱隔离，GC/GR/BSGS/BSGR自动归入气柜隔离，其余无法识别项按每个TagName逐条选择隔离类型
+- L 0.0固定读取DB5.DBX 3.6；L 0.1按阀箱、气柜、风机、门禁、广播分别写入DB5.DBX 4.4、4.2、3.2、3.0、3.4
+- IO-List优先按O列TagName归一化匹配（NFKC、去除空白、`-`与`_`视为相同、忽略大小写）；O列无匹配时仅允许回退到唯一R列设备名称行，J列Q绝对地址转换为DB4，P列完整Description写入TITLE
+- 目标TagName缺失或重复、J列非Q0.0至Q8192.7、O:R任一单元格带删除线时立即中止；非目标网络和已有外层FC保留，缺失外层FC按源码模板追加
+
+VG处理块：
+- VG与PSG作为真空负压表别名；通讯表按VG或PSG前缀Sheet匹配，同时存在两类Sheet时视为配置冲突并中止
+- 通讯Sheet严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname，B/C/D列读取IO TagName、VG/PSG结构体编号和实际DB；D列兼容DB17与DB17-6格式
+- B列为空或带删除线时取消对应结构体；源码孤立网络删除，通讯有效但源码缺失的网络复用现有模板并追加到最后一个VG/PSG外层FC
+- 源码允许多个FUNCTION FC块，所有包含VG/PSG结构体引用的外层FC均参与处理且编号原样保留；网络内部固定CALL FC 171
+- IO-List按R列Equipment ID区分大小写精确唯一匹配，J列仅接受I0.0至I8192.7位地址并转换为DB3，P列必须以`_报警`结尾，排除后写入TITLE
+- IO目标缺失或重复、O:R删除线、非I位地址、Description为空或后缀不符时立即中止生成
+
+PT/HT处理块：
+- PT与HT/TT为互斥源码类型，不允许在同一STL混合；通讯表按PT或HT/TT前缀Sheet匹配，不兼容FM Sheet，同时存在HT和TT Sheet时中止
+- 源码可含多个FUNCTION FC块；目标外层FC必须从FC160起且跳过FC161，编号按上传源码原样保留。每个目标FC通过现有`PT := DBx.结构体`引用绑定一个通讯Sheet/DB，最多200个有效网络，不为源码未上传的DB创建外层FC
+- 通讯Sheet严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname；B列为空或删除线时取消网络，C列保留PT/HT/TT结构体编号，D列必须为`DB号-结构体起始字节`且同一Sheet只能包含一个DB
+- 网络内部固定CALL FC 161和PT接口；SIG_MODE强制为0，AI_IN强制为0.000000e+00；SPN_HI和SPN_LO分别按D列起始字节+32和+36生成DBx.DBD地址
+- IO-List按R列Equipment ID区分大小写精确唯一匹配，J列仅接受PIW0至PIW8192并写入PIW_IN，P列完整Description写入TITLE
+- 源码孤立/取消网络删除，通讯有效但源码缺失的网络在其对应外层FC内复用模板扩展；IO缺失或重复、O:R删除线、地址非法、Description为空、单FC超过200个网络时中止
+
+UDT说明：
+- UDT说明区域列出GE、FAN、VG/PSG、ACS/MJ、PA/PAS/GB、PT、HT、FM等已支持类型，并说明同名/同前缀Sheet及特殊Sheet映射规则
+```
+
+### 8.16 STEP7 联锁接口规划边界
+
+- 当前 EMO 与侦测器 FC 工具会将 LAU/GE 接口写为 `DB14.SPARE`/`DB16.SPARE`，尚未读取通讯表 C/D 列自动建立联锁。
+- 规划表头为 C2=`Interlock-VAVLE-Tagname`、D2=`Interlock-LAU-Tagname`；`VAVLE` 为现有业务拼写，后续解析应兼容规范拼写 `VALVE`，但不得直接破坏旧模板。
+- C 列目标应通过目标设备 Sheet 的 B 列 TagName 唯一匹配，再由目标 C/D 列组成实际 GE 结构体引用；D 列目标应通过 LAU Sheet 的 B 列唯一匹配，再由 LAU 结构体编号和实际 DB 组成引用。
+- 接口容量必须从所选内部 FC 或源 CALL 参数识别；超出容量、目标缺失/重复/删除线、DB 缺失或接口行缺失时整次中止。
+- 该规划的公共解析器、SPARE 默认值配置和待确认项详见专项文档第 12–16 节；在业务格式确认前不得发布会自动改写联锁接口的实现。
+
+### 8.17 STEP7 PIW符号生成
+
+`Step7PiwSymbolTool` 复用 STEP7 IO-List PLC 选择与全局忙碌保护。`Step7PiwSymbols` 识别定宽与 6/7 列记录，按 J/L/O/P 列筛选 AI 点位并生成全量符号表，同一次处理汇总新增数量、重复、冲突和变更。冲突或重复时保留日志并禁用 ASC 下载。导出沿用源布局，使用无 BOM GBK 和 CRLF。详见 STEP7 专项契约第 2.2 节。
+
+## 9. 数据存储方案
+
+### 9.1 localStorage 存储
+
+| 键名 | 格式 | 加载时机 |
+|------|------|----------|
+| `plcConfigs` | JSON 数组，包含所有 PLC 项目配置 | 应用启动时自动加载 |
+| `deviceTypes` | JSON 数组，设备类型配置（含自定义） | 应用启动时自动加载 |
+| `signalTableConfig` | JSON 对象，信号拉线表接线配置 | 信号拉线表页面手动加载 |
+| `signalTableImport` | JSON 对象，信号拉线导入数据 | 信号拉线表页面手动保存 |
+| `powerCableImport` | JSON 对象（fileName, parsedAt, sheets） | 电力拉线表页面手动保存 |
+
+### 9.2 存储结构
+
+```json
+[
+  {
+    "id": "config-xxx",
+    "projectName": "CS-GMS-TEST",
+    "plcType": "siemens",
+    "cabinets": [...],
+    "createdAt": 1700000000,
+    "updatedAt": 1700000000
+  }
+]
+```
+
+## 10. 构建与部署
+
+### 10.1 构建命令
+
+```bash
+npm run build    # 生产构建
+npm run dev      # 开发服务器
+```
+
+### 10.2 输出目录
+
+- `dist/` - 生产构建产物
+- 包含 index.html、CSS、JS 文件
+- 可直接部署到静态服务器或打包为桌面应用
+
+### 10.3 桌面应用打包（EXE）
+
+#### 10.3.1 推荐方案：Electron
+
+**安装依赖：**
+```bash
+npm install electron electron-builder --save-dev
+```
+
+**package.json 配置：**
+```json
+{
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "electron:start": "electron .",
+    "electron:build": "electron-builder"
+  },
+  "build": {
+    "appId": "com.example.plc-io-tool",
+    "productName": "PLC IO工具",
+    "directories": {
+      "output": "dist/electron"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    }
+  }
+}
+```
+
+**Electron 入口文件 (main.js)：**
+```javascript
+const { app, BrowserWindow } = require('electron');
+const path = require('path');
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    icon: path.join(__dirname, 'build', 'icon.ico'),
+    webPreferences: {
+      nodeIntegration: true,
+      contextIsolation: false
+    }
+  });
+  
+  win.loadFile(path.join(__dirname, 'dist', 'index.html'));
+}
+
+app.whenReady().then(createWindow);
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+```
+
+#### 10.3.2 打包产物
+
+- Windows 可执行文件: `dist/electron/win-unpacked/PLC IO工具.exe`
+- 安装包: `dist/electron/PLC IO工具 Setup.exe`
+- 免安装程序: `dist/electron/PLC IO工具 1.0.0.exe`，版本号随 `package.json` 变化。Windows 打包目标同时包含 NSIS 与 portable。
+- Electron 首次启动时最大化。正常退出时在 app 用户数据目录写入 `window-state.json`，保存普通窗口边界及最大化状态；再次启动时恢复。若旧坐标不与任何显示器工作区相交，则保留窗口尺寸并由系统放置。
+
+#### 10.3.3 数据存储适配
+
+当打包为 EXE 时，配置数据存储方式需要适配：
+
+| 存储方式 | 路径 | 说明 |
+|----------|------|------|
+| 用户数据目录 | `%APPDATA%/PLC-IO-Tool/config.json` | 用户配置文件 |
+| localStorage | 仍可使用 | Electron 支持 localStorage |
+
+#### 10.3.4 打包流程图
+
+```mermaid
+flowchart TD
+    A[npm run build] --> B[vite 构建静态资源]
+    B --> C[npm run electron:build]
+    C --> D[electron-builder 打包]
+    D --> E[生成 EXE 可执行文件]
+    D --> F[生成安装包]
+```
+
+#### 10.3.5 备选方案：Tauri
+
+**安装依赖：**
+```bash
+npm install @tauri-apps/cli @tauri-apps/api --save-dev
+```
+
+**优点：** 打包体积小（约 10MB+）
+**缺点：** API 限制较多，需额外配置文件系统权限
+
+### 10.4 Electron 架构扩展
+
+#### 10.4.1 Electron 项目结构
+
+```
+electron/
+├── main.js          # 主进程入口
+└── preload.js       # 预加载脚本（IPC 桥接）
+```
+
+#### 10.4.2 主进程功能
+
+- 创建和管理浏览器窗口
+- 处理 IPC 通信（文件保存对话框、文件写入）
+- 管理应用生命周期
+
+#### 10.4.3 IPC 通信接口
+
+| API 方法 | 功能说明 | 参数 | 返回值 |
+|---------|----------|------|--------|
+| `showSaveDialog` | 显示系统保存对话框 | options: Electron.SaveDialogOptions | Promise<{canceled, filePath?}> |
+| `writeFile` | 写入文件到磁盘 | filePath: string, data: Buffer \| string | Promise<boolean> |
+| `getAppPath` | 获取应用相关路径 | type: string | Promise<string> |
+
+#### 10.4.4 预加载脚本（preload.js）
+
+```javascript
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('electronAPI', {
+  showSaveDialog: (options) => ipcRenderer.invoke('showSaveDialog', options),
+  writeFile: (filePath, data) => ipcRenderer.invoke('writeFile', filePath, data),
+  getAppPath: (type) => ipcRenderer.invoke('getAppPath', type),
+  isElectron: true
+});
+```
+
+#### 10.4.5 渲染进程工具模块
+
+**文件位置**: `src/lib/electronExport.ts`
+
+| 函数名 | 功能 |
+|--------|------|
+| `isElectron()` | 判断是否在 Electron 环境运行 |
+| `showSaveDialog(options)` | 显示保存对话框 |
+| `writeFile(filePath, data)` | 写入文件 |
+| `downloadFile(blob, filename)` | 浏览器下载文件 |
+
+全局 JSON 配置导出在 Electron 中将 JSON 文本作为 UTF-8 字符串经 IPC 写入，避免依赖渲染进程未提供的 Node `Buffer` 全局对象；写入失败时显示错误提示。Excel 二进制导出仍按工作簿格式传递二进制数据。
+
+#### 10.4.6 导出流程
+
+全局“保存”除写入 localStorage 外，还会生成一份包含 `configs`、`projectInfo` 和 `deviceTypes` 的 JSON 快照。Electron 主进程将文件按本地时间戳命名后写入 EXE 同级 `config-backups` 目录，并返回文件路径；同一毫秒内发生重名时追加序号，避免覆盖旧备份。浏览器版生成带时间戳的 JSON 下载。快照结构与全局“导入配置”兼容，用户可从备份目录或下载目录手动选择恢复。桌面端通过预加载 IPC 传递 JSON 字符串并以 UTF-8 写入。
+
+```mermaid
+flowchart TD
+    A[用户点击导出按钮] --> B{是否 Electron 环境?}
+    B -->|是| C[调用 electronAPI.showSaveDialog]
+    B -->|否| D[使用浏览器原生下载]
+    C --> E[用户选择保存位置和文件名]
+    E --> F{用户取消?}
+    F -->|否| G[调用 electronAPI.writeFile]
+    F -->|是| H[取消导出]
+    G --> I[文件写入成功]
+    D --> I
+```
+
+### 10.5 部署方式
+
+| 部署方式 | 说明 |
+|----------|------|
+| Web 部署 | 部署到静态服务器，通过浏览器访问 |
+| 桌面应用 | 打包为 EXE，双击运行 |
+| 离线使用 | 完全本地化，无需网络连接 |

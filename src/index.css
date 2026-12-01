@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-gray-900 text-white;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+}
+
+@layer utilities {
+  .bg-gray-750 {
+    background-color: rgb(40, 44, 52);
+  }
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+html.app-busy,
+html.app-busy body,
+html.app-busy body * {
+  cursor: wait !important;
+}
+
+.point-check-grid .handsontable td.point-check-row-missing {
+  background: #fff7ed !important;
+}
+
+.point-check-grid .handsontable td.point-check-row-duplicate {
+  background: #fef2f2 !important;
+}
+
+.point-check-grid .handsontable td.point-check-row-extra {
+  background: #fefce8 !important;
+}
+
+.point-check-grid .handsontable td.point-check-row-cabinet-mismatch {
+  background: #f5f3ff !important;
+}
+
+.point-check-grid .handsontable td.point-check-status-cell {
+  font-weight: 600;
+}
+
+.point-check-grid .handsontable td.point-check-status-cell.point-check-row-missing {
+  color: #c2410c !important;
+  background: #ffedd5 !important;
+}
+
+.point-check-grid .handsontable td.point-check-status-cell.point-check-row-duplicate {
+  color: #b91c1c !important;
+  background: #fee2e2 !important;
+}
+
+.point-check-grid .handsontable td.point-check-status-cell.point-check-row-extra {
+  color: #a16207 !important;
+  background: #fef9c3 !important;
+}
+
+.point-check-grid .handsontable td.point-check-status-cell.point-check-row-cabinet-mismatch {
+  color: #6d28d9 !important;
+  background: #ede9fe !important;
+}
