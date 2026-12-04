@@ -7,8 +7,11 @@ import 'handsontable/styles/handsontable.min.css';
 import { AlertCircle, CheckCircle2, FileCheck2, FileSpreadsheet, Trash2, Upload } from 'lucide-react';
 import { IO_DETAIL_COLUMNS, normalizeCabinetName } from '../export/template/WorkbookTemplateContract';
 import { hasExcelCellStrikethrough, restoreImportedStrikethrough } from '../export/tools/ExcelCellUtils';
-import { hasExpansionValveRemark, hasTestButtonRemark, parseValveCountRemark } from '../export/tools/DeviceInfoImporter';
+import { findMatchingDeviceType, hasExpansionValveRemark, hasTestButtonRemark, parseValveCountRemark } from '../export/tools/DeviceInfoImporter';
+import { resolveDevicePresetRemark } from '../export/tools/DevicePresetRemark';
+import { useConfigStore } from '../store/configStore';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../components/BusyInteractionGuard';
+import { resolveSignalDeviceAlias, type DeviceTypeConfig } from '../types';
 
 registerAllModules();
 
@@ -27,6 +30,7 @@ const pointKey = (value: string) => value
   .replace(/-/g, '_')
   .toLocaleUpperCase();
 const cabinetKey = (value: string) => normalizeCabinetName(value.replace(/_io$/i, ''));
+const equipmentKey = (value: string) => pointKey(resolveSignalDeviceAlias(pointKey(value)));
 const emptyRow = (row: unknown[]) => row.every((value) => str(value) === '');
 const ioRowKey = (item: RecordItem) => `${item.sheet}\u0000${item.row}`;
 const isPanelPoint = (item: RecordItem) => pointKey(item.equipment) === 'PANEL';
@@ -42,7 +46,7 @@ function findHeader(grid: unknown[][], names: string[]): { row: number; columns:
   return null;
 }
 
-function parseBaseline(workbook: XLSX.WorkBook): RecordItem[] {
+function parseBaseline(workbook: XLSX.WorkBook, deviceTypes: DeviceTypeConfig[]): RecordItem[] {
   const result: RecordItem[] = [];
   workbook.SheetNames.forEach((sheet) => {
     const grid = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheet], { header: 1, defval: '' });
@@ -71,7 +75,16 @@ function parseBaseline(workbook: XLSX.WorkBook): RecordItem[] {
         const missingFields = [!equipmentId && '设备名称', !equipment && '设备类型', !cabinet && '所属盘柜'].filter(Boolean).join('、');
         throw new Error(`设备点位表 ${sheet} 第 ${row + 1} 行缺少${missingFields}`);
       }
-      result.push({ point: '', equipment, equipmentId, cabinet, sheet, row: row + 1, source: '设备点位表', remark, nonIo: isNonIoRemark(remark) });
+      const nonIo = isNonIoRemark(remark);
+      const definition = findMatchingDeviceType(deviceTypes, equipment);
+      if (!nonIo && definition) {
+        try {
+          resolveDevicePresetRemark(definition, [remark], deviceTypes);
+        } catch (error) {
+          throw new Error(`设备点位表 ${sheet} 第 ${row + 1} 行：${(error as Error).message}`);
+        }
+      }
+      result.push({ point: '', equipment, equipmentId, cabinet, sheet, row: row + 1, source: '设备点位表', remark, nonIo });
     }
   });
   return result;
@@ -138,8 +151,8 @@ function parsePlc(workbook: XLSX.WorkBook): RecordItem[] {
 }
 
 function equipmentMatches(expected: string, actual: string): boolean {
-  const expectedKey = pointKey(expected);
-  const actualKey = pointKey(actual);
+  const expectedKey = equipmentKey(expected);
+  const actualKey = equipmentKey(actual);
   if (expectedKey === 'EMO') return actualKey === 'EMO' || actualKey === 'EMO_NC' || actualKey === 'EMO_NO';
   return expectedKey === actualKey;
 }
@@ -169,7 +182,7 @@ function ioSummary(baseline: RecordItem[], io: RecordItem[]): Summary {
   const baselineGroups = new Map<string, RecordItem[]>();
   const matchedIoRows = new Set<string>();
   baseline.filter((item) => !item.nonIo).forEach((item) => {
-    const groupKey = `${pointKey(item.equipment)}\u0000${pointKey(item.equipmentId)}`;
+    const groupKey = `${equipmentKey(item.equipment)}\u0000${pointKey(item.equipmentId)}`;
     const list = baselineGroups.get(groupKey) ?? [];
     list.push(item);
     baselineGroups.set(groupKey, list);
@@ -392,7 +405,7 @@ export const PointCheckPage = () => {
   const [baseline, setBaseline] = useState<RecordItem[]>([]); const [baselineName, setBaselineName] = useState(''); const [ioFile, setIoFile] = useState<File | null>(null); const [plcFile, setPlcFile] = useState<File | null>(null); const [ioResult, setIoResult] = useState<Summary | null>(null); const [plcResult, setPlcResult] = useState<Summary | null>(null); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [isBusy, setIsBusy] = useState(false);
   const baselineInput = useRef<HTMLInputElement>(null); const ioInput = useRef<HTMLInputElement>(null); const plcInput = useRef<HTMLInputElement>(null);
   const clearResults = useCallback(() => { setIoResult(null); setPlcResult(null); setError(''); setNotice(''); }, []);
-  const importBaseline = useCallback(async (file: File) => { if (isBusy) return; setIsBusy(true); await waitForBusyGuardPaint(); try { const rows = parseBaseline(await readWorkbook(file)); if (!rows.length) throw new Error('设备点位表中未找到“设备名称”“设备类型”和“所属盘柜”有效数据'); setBaseline(rows); setBaselineName(file.name); clearResults(); setNotice(`已导入设备点位表：${rows.length} 台基准设备，其中 ${rows.filter((item) => item.nonIo).length} 台非IO设备`); } catch (caught) { setBaseline([]); setBaselineName(''); setError(caught instanceof Error ? caught.message : '设备点位表导入失败'); } finally { setIsBusy(false); } }, [clearResults, isBusy]);
+  const importBaseline = useCallback(async (file: File) => { if (isBusy) return; setIsBusy(true); await waitForBusyGuardPaint(); try { const rows = parseBaseline(await readWorkbook(file), useConfigStore.getState().deviceTypes); if (!rows.length) throw new Error('设备点位表中未找到“设备名称”“设备类型”和“所属盘柜”有效数据'); setBaseline(rows); setBaselineName(file.name); clearResults(); setNotice(`已导入设备点位表：${rows.length} 台基准设备，其中 ${rows.filter((item) => item.nonIo).length} 台非IO设备`); } catch (caught) { setBaseline([]); setBaselineName(''); setError(caught instanceof Error ? caught.message : '设备点位表导入失败'); } finally { setIsBusy(false); } }, [clearResults, isBusy]);
   const runIo = useCallback(async () => { if (isBusy) return; if (!baseline.length) return setError('请先导入设备点位表（必须）'); if (!ioFile) return setError('请选择 IO表'); setIsBusy(true); await waitForBusyGuardPaint(); try { const rows = parseIo(await readWorkbook(ioFile)); if (!rows.length) throw new Error('IO表中未找到有效点位'); const summary = ioSummary(baseline, rows); setIoResult(summary); setPlcResult(null); setError(''); setNotice(summary.complete ? `IO表核对完成：${summary.ok} 行通过` : `IO表发现 ${summary.missing} 项缺失、${summary.duplicate} 项重复、${summary.extra} 项多余、${summary.cabinetMismatch} 项盘柜不符`); } catch (caught) { setIoResult(null); setError(caught instanceof Error ? caught.message : 'IO表核对失败'); } finally { setIsBusy(false); } }, [baseline, ioFile, isBusy]);
   const runPlc = useCallback(async () => { if (isBusy) return; if (!ioResult?.complete) return setError('PLC点位对照表核对前，必须先完成 IO表核对且无缺失、无重复、无多余、无盘柜不符'); if (!plcFile) return setError('请选择 PLC点位对照表'); setIsBusy(true); await waitForBusyGuardPaint(); try { const rows = parsePlc(await readWorkbook(plcFile)); if (!rows.length) throw new Error('PLC点位对照表中未找到 B 列标题为 IO-LIST-Tagname 的有效点位'); const summary = plcSummary(ioResult.sourceRows ?? [], rows, baseline); setPlcResult(summary); setError(''); setNotice(summary.complete ? `PLC通讯核对完成：${summary.ok} 行通过` : `PLC通讯发现 ${summary.missing} 项缺失、${summary.duplicate} 项重复、${summary.extra} 项多余`); } catch (caught) { setPlcResult(null); setError(caught instanceof Error ? caught.message : 'PLC点位对照表核对失败'); } finally { setIsBusy(false); } }, [baseline, ioResult, isBusy, plcFile]);
   return <div className="space-y-5 p-6 text-white lg:p-8"><BusyInteractionGuard active={isBusy} /><div className="flex items-start justify-between gap-4"><div><div className="flex items-center gap-3"><FileCheck2 className="text-orange-400" size={24} /><h1 className="text-2xl font-bold">点位核对</h1></div><p className="mt-2 text-sm text-gray-400">以设备点位表为基准，依次核对 IO表和 PLC点位对照表；第二阶段必须建立在 IO表无缺失、无重复、无多余、无盘柜不符的结果上。</p></div><button type="button" onClick={() => { setBaseline([]); setBaselineName(''); setIoFile(null); setPlcFile(null); clearResults(); }} className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-gray-400 hover:bg-gray-700 hover:text-red-300"><Trash2 size={14} />清空</button></div>

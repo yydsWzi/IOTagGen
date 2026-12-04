@@ -13,7 +13,8 @@
  * - 工具组内通过标签栏切换具体子工具
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { SessionPanel, useSessionPanelActive } from '../SessionPanel';
 import { Database, Code, ChevronRight, ArrowLeft, TableProperties, Cpu } from 'lucide-react';
 import { IOSyncTool } from './IOSyncTool';  // 导入独立的 IO 注释同步子工具
 import { DETSyncTool } from './DETSyncTool';
@@ -37,12 +38,14 @@ const FC_LOGS: Record<FCSubToolId, [Step7LogCategory, string]> = {
   'ge-sync': ['fc-ge', 'GE 处理块'], 'vg-sync': ['fc-vg', 'VG 处理块'], 'pt-ht-sync': ['fc-ptht', 'PT/HT 处理块'],
 };
 
-const Step7ToolLogBridge: React.FC<{ category: Step7LogCategory; toolName: string }> = ({ category, toolName }) => {
+const Step7ToolLogBridge: React.FC<{ log: [Step7LogCategory, string]; children: React.ReactNode }> = ({ log: [category, toolName], children }) => {
+  const active = useSessionPanelActive();
+  const toolRoot = useRef<HTMLDivElement>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [error, setError] = useState('');
   useEffect(() => {
-    if (category === 'fc-det') return;
-    const root = document.querySelector('[data-step7-log-root]');
+    if (!active || category === 'fc-det') return;
+    const root = toolRoot.current;
     if (!root) return;
     const capture = () => {
       const candidates = [...root.querySelectorAll<HTMLElement>('div')].filter((node) => {
@@ -61,8 +64,13 @@ const Step7ToolLogBridge: React.FC<{ category: Step7LogCategory; toolName: strin
     const observer = new MutationObserver(capture);
     observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true });
     return () => observer.disconnect();
-  }, [category, toolName]);
-  return <Step7DetailedLog category={category} toolName={toolName} logs={logs} error={error || undefined} />;
+  }, [active, category, toolName]);
+  return (
+    <>
+      <div ref={toolRoot}>{children}</div>
+      <Step7DetailedLog category={category} toolName={toolName} logs={logs} error={error || undefined} />
+    </>
+  );
 };
 
 // ==================== 类型定义 ====================
@@ -77,8 +85,8 @@ type DBSubToolId = 'io-sync' | 'det-sync' | 'udt-sync';
 type FCSubToolId = 'det-sync' | 'emo-sync' | 'lau-sync' | 'ge-sync' | 'vg-sync' | 'pt-ht-sync';
 
 /** 子工具标签配置 */
-interface SubToolTab {
-  id: string;
+interface SubToolTab<Id> {
+  id: Id;
   icon: React.ElementType;
   label: string;
   description: string;
@@ -87,12 +95,18 @@ interface SubToolTab {
 // ==================== DB 工具组 ====================
 
 /** DB 子工具列表（可继续扩展） */
-const DB_SUB_TOOLS: SubToolTab[] = [
+const DB_SUB_TOOLS: SubToolTab<DBSubToolId>[] = [
   { id: 'io-sync', icon: TableProperties, label: 'IO 注释同步', description: '从 IO-List 同步 DI/DO 注释' },
   { id: 'det-sync', icon: Database, label: 'DET 块注释写入', description: '从 STEP7 通讯点表写入 DET 结构体注释' },
   { id: 'udt-sync', icon: Database, label: 'UDT 数据块注释写入', description: '从 STEP7 通讯点表写入 UDT 结构体注释' },
   // 未来可添加：{ id: 'udt-gen', icon: ..., label: 'UDT 生成', description: '...' }
 ];
+
+const DB_CONTENT: Record<DBSubToolId, React.ComponentType> = {
+  'io-sync': IOSyncTool,
+  'det-sync': DETSyncTool,
+  'udt-sync': UDTSyncTool,
+};
 
 /**
  * DB 工具组组件
@@ -100,20 +114,6 @@ const DB_SUB_TOOLS: SubToolTab[] = [
  */
 const DBToolGroup: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [activeSubTool, setActiveSubTool] = useState<DBSubToolId>('io-sync');
-
-  /** 根据 activeSubTool 渲染对应的子工具组件 */
-  const renderSubTool = () => {
-    switch (activeSubTool) {
-      case 'io-sync':
-        return <IOSyncTool />;
-      case 'det-sync':
-        return <DETSyncTool />;
-      case 'udt-sync':
-        return <UDTSyncTool />;
-      default:
-        return <div className="text-gray-400">请选择一个工具</div>;
-    }
-  };
 
   return (
     <div className="space-y-4">
@@ -141,7 +141,7 @@ const DBToolGroup: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           return (
             <button
               key={tool.id}
-              onClick={() => setActiveSubTool(tool.id as DBSubToolId)}
+              onClick={() => setActiveSubTool(tool.id)}
               className={`flex items-center gap-2 flex-1 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                 isActive
                   ? 'bg-orange-500 text-white'
@@ -157,7 +157,14 @@ const DBToolGroup: React.FC<{ onBack: () => void }> = ({ onBack }) => {
       </div>
 
       {/* 子工具内容区域 */}
-      <div data-step7-log-root>{renderSubTool()}<Step7ToolLogBridge key={activeSubTool} category={DB_LOGS[activeSubTool][0]} toolName={DB_LOGS[activeSubTool][1]} /></div>
+      {DB_SUB_TOOLS.map(({ id }) => {
+        const Tool = DB_CONTENT[id];
+        return (
+          <SessionPanel key={id} active={activeSubTool === id}>
+            <Step7ToolLogBridge log={DB_LOGS[id]}><Tool /></Step7ToolLogBridge>
+          </SessionPanel>
+        );
+      })}
     </div>
   );
 };
@@ -165,7 +172,7 @@ const DBToolGroup: React.FC<{ onBack: () => void }> = ({ onBack }) => {
 // ==================== FC 工具组 ====================
 
 /** FC 子工具列表 */
-const FC_SUB_TOOLS: SubToolTab[] = [
+const FC_SUB_TOOLS: SubToolTab<FCSubToolId>[] = [
   { id: 'det-sync', icon: Code, label: '侦测器处理块', description: '根据通讯点表和 IO-List 生成 DET 处理块网络' },
   { id: 'emo-sync', icon: Code, label: 'EMO处理块', description: '根据通讯点表和 IO-List 生成 EMO FC 网络' },
   { id: 'lau-sync', icon: Code, label: 'LAU处理块', description: '根据通讯点表和 IO-List 生成 LAU FC 网络' },
@@ -174,6 +181,15 @@ const FC_SUB_TOOLS: SubToolTab[] = [
   { id: 'pt-ht-sync', icon: Code, label: 'PT/HT处理块', description: '根据通讯点表和 IO-List 生成 PT/HT/TT FC 网络' },
 ];
 
+const FC_CONTENT: Record<FCSubToolId, React.ComponentType> = {
+  'det-sync': DetectorFCSyncTool,
+  'emo-sync': EMOSyncTool,
+  'lau-sync': LAUSyncTool,
+  'ge-sync': GESyncTool,
+  'vg-sync': VGSyncTool,
+  'pt-ht-sync': PTHTSyncTool,
+};
+
 
 /**
  * FC 工具组组件
@@ -181,7 +197,6 @@ const FC_SUB_TOOLS: SubToolTab[] = [
  */
 const FCToolGroup: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [activeSubTool, setActiveSubTool] = useState<FCSubToolId>('det-sync');
-  const activeTool = FC_SUB_TOOLS.find((tool) => tool.id === activeSubTool);
 
   return (
     <div className="space-y-4">
@@ -207,7 +222,7 @@ const FCToolGroup: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           return (
             <button
               key={tool.id}
-              onClick={() => setActiveSubTool(tool.id as FCSubToolId)}
+              onClick={() => setActiveSubTool(tool.id)}
               className={`flex items-center gap-2 flex-1 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                 isActive
                   ? 'bg-orange-500 text-white'
@@ -222,19 +237,14 @@ const FCToolGroup: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         })}
       </div>
 
-      <div data-step7-log-root>{activeSubTool === 'det-sync'
-        ? <DetectorFCSyncTool />
-        : activeSubTool === 'emo-sync'
-        ? <EMOSyncTool />
-        : activeSubTool === 'lau-sync'
-          ? <LAUSyncTool />
-          : activeSubTool === 'ge-sync'
-            ? <GESyncTool />
-            : activeSubTool === 'vg-sync'
-              ? <VGSyncTool />
-              : activeSubTool === 'pt-ht-sync'
-                ? <PTHTSyncTool />
-                : <div className="flex flex-col items-center justify-center py-16 text-gray-400 space-y-3"><Code size={40} className="opacity-30" /><p>{activeTool?.label || '该工具'}正在开发中。</p></div>}<Step7ToolLogBridge key={activeSubTool} category={FC_LOGS[activeSubTool][0]} toolName={FC_LOGS[activeSubTool][1]} /></div>
+      {FC_SUB_TOOLS.map(({ id }) => {
+        const Tool = FC_CONTENT[id];
+        return (
+          <SessionPanel key={id} active={activeSubTool === id}>
+            <Step7ToolLogBridge log={FC_LOGS[id]}><Tool /></Step7ToolLogBridge>
+          </SessionPanel>
+        );
+      })}
     </div>
   );
 };
@@ -247,35 +257,15 @@ const FCToolGroup: React.FC<{ onBack: () => void }> = ({ onBack }) => {
  */
 export const Step7BlockTool = () => {
   const [category, setCategory] = useState<ToolCategory | null>(null);
+  const goBack = () => setCategory(null);
 
-  // 已选择 DB 工具组
-  if (category === 'db') {
-    return (
-      <div className="space-y-4 text-white">
-        <DBToolGroup onBack={() => setCategory(null)} />
-      </div>
-    );
-  }
-
-  // 已选择 FC 工具组
-  if (category === 'fc') {
-    return (
-      <div className="space-y-4 text-white">
-        <FCToolGroup onBack={() => setCategory(null)} />
-      </div>
-    );
-  }
-
-  if (category === 'auto-config') {
-    return <AutoConfigTool onBack={() => setCategory(null)} />;
-  }
-  if (category === 'piw-symbol') {
-    return <Step7PiwSymbolTool onBack={() => setCategory(null)} />;
-  }
-
-  // 默认主页：显示 DB / FC 入口卡片
   return (
     <div className="space-y-4 text-white">
+      <SessionPanel active={category === 'db'}><DBToolGroup onBack={goBack} /></SessionPanel>
+      <SessionPanel active={category === 'fc'}><FCToolGroup onBack={goBack} /></SessionPanel>
+      <SessionPanel active={category === 'auto-config'}><AutoConfigTool onBack={goBack} /></SessionPanel>
+      <SessionPanel active={category === 'piw-symbol'}><Step7PiwSymbolTool onBack={goBack} /></SessionPanel>
+      {category === null && (
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* DB 工具卡片 */}
         <button
@@ -342,6 +332,7 @@ export const Step7BlockTool = () => {
           </div>
         </button>
       </div>
+      )}
     </div>
   );
 };

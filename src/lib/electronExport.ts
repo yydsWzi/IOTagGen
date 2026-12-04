@@ -16,16 +16,17 @@ export interface DetectorLogReference {
 }
 
 export type Step7LogCategory = 'db-io' | 'db-det' | 'db-udt' | 'fc-det' | 'fc-emo' | 'fc-lau' | 'fc-ge' | 'fc-vg' | 'fc-ptht';
+export type ToolLogCategory = Step7LogCategory | 'signal-cable';
 
 export interface ElectronAPI {
   showSaveDialog: (options: SaveDialogOptions) => Promise<SaveDialogReturnValue>;
-  writeFile: (filePath: string, data: Buffer | string) => Promise<boolean>;
+  writeFile: (filePath: string, data: Uint8Array | string) => Promise<boolean>;
   createConfigBackup: (projectName: string, content: string) => Promise<{ fileName: string; filePath: string }>;
   getAppPath: (type: string) => Promise<string>;
   createDetectorLog: (content: string) => Promise<{ fileName: string; filePath: string }>;
   openDetectorLog: (fileName: string) => Promise<boolean>;
-  createStep7Log: (category: Step7LogCategory, content: string) => Promise<{ fileName: string; filePath: string }>;
-  openStep7Log: (category: Step7LogCategory, fileName: string) => Promise<boolean>;
+  createStep7Log: (category: ToolLogCategory, content: string) => Promise<{ fileName: string; filePath: string }>;
+  openStep7Log: (category: ToolLogCategory, fileName: string) => Promise<boolean>;
   isElectron: boolean;
 }
 
@@ -57,7 +58,7 @@ export const showSaveDialog = async (options: {
   return result.canceled ? null : result.filePath || null;
 };
 
-export const writeFile = async (filePath: string, data: Buffer | string): Promise<boolean> => {
+export const writeFile = async (filePath: string, data: Uint8Array | string): Promise<boolean> => {
   if (!isElectron()) {
     return false;
   }
@@ -95,16 +96,18 @@ export const openDetectorLog = async (log: DetectorLogReference): Promise<void> 
   if (log.browserUrl) window.open(log.browserUrl, '_blank', 'noopener,noreferrer');
 };
 
-export const createStep7Log = async (category: Step7LogCategory, content: string): Promise<DetectorLogReference> => {
+export const createToolLog = async (category: ToolLogCategory, content: string): Promise<DetectorLogReference> => {
   if (isElectron()) return window.electronAPI.createStep7Log(category, content);
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 17);
-  const fileName = `STEP7_${category}_${stamp}.txt`;
-  const browserUrl = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
-  downloadFile(new Blob([content], { type: 'text/plain;charset=utf-8' }), fileName);
+  const prefix = category === 'signal-cable' ? 'SIGNAL_CABLE_' : `STEP7_${category}_`;
+  const fileName = `${prefix}${stamp}.txt`;
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const browserUrl = URL.createObjectURL(blob);
+  downloadFile(blob, fileName);
   return { fileName, browserUrl };
 };
 
-export const openStep7Log = async (category: Step7LogCategory, log: DetectorLogReference): Promise<void> => {
+export const openToolLog = async (category: ToolLogCategory, log: DetectorLogReference): Promise<void> => {
   if (isElectron()) {
     await window.electronAPI.openStep7Log(category, log.fileName);
     return;

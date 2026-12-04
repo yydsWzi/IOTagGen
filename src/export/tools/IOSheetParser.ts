@@ -26,7 +26,7 @@ import {
   normalizeCabinetName,
   validateIOWorkbookTemplate,
 } from '../template/WorkbookTemplateContract';
-import { getExcelCellString, hasExcelCellStrikethrough, isExcelCellNonEmpty, restoreImportedStrikethrough } from './ExcelCellUtils';
+import { getExcelCellString, hasExcelCellStrikethrough, isExcelCellNonEmpty } from './ExcelCellUtils';
 
 // ─── 类型导出 ───────────────────────────────────────────────
 
@@ -371,335 +371,318 @@ export function sortIOPointsByAddress<T extends { ioAddress: string }>(points: T
 
 /**
  * 解析已有 IO 详情 Excel，构建占用行位图
- * @param file 上传的 Excel 文件
+ * @param workbook 已读取并恢复删除线样式的 IO 工作簿
+ * @param fileName 源文件名
  * @param config 当前 PLC 配置（用于匹配盘柜名称和模块参数）
  * @param diModuleSize DI模块大小（用于计算模块号）
  * @returns { occupiedMap, validation, existingData, emptyPoints, pointUsage, allCabinetNames, parsedConfig }
  */
 export function parseOccupiedRowsFromSheet(
-  file: File,
+  workbook: XLSX.WorkBook,
+  fileName: string,
   config: PLCConfig | PLCConfig[],
   diModuleSize?: number,
-): Promise<{ occupiedMap: OccupiedRowMap; validation: IOSheetValidation; existingData: ExistingSheetData; emptyPoints: CabinetEmptyPoints; pointUsage: CabinetPointUsage; allCabinetNames: string[]; parsedConfig: ParsedConfigFromSheet | null }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
+): { occupiedMap: OccupiedRowMap; validation: IOSheetValidation; existingData: ExistingSheetData; emptyPoints: CabinetEmptyPoints; pointUsage: CabinetPointUsage; allCabinetNames: string[]; parsedConfig: ParsedConfigFromSheet | null } {
+  const templateErrors = validateIOWorkbookTemplate(workbook);
+  if (templateErrors.length > 0) {
+    throw new Error(`旧 IO 表格式与预定义格式不一致：\n${templateErrors.join('\n')}`);
+  }
 
-    reader.onload = (e) => {
-      try {
-        const data = new Uint8Array(e.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array', cellStyles: true, bookFiles: true });
-        restoreImportedStrikethrough(workbook);
-        const templateErrors = validateIOWorkbookTemplate(workbook);
-        if (templateErrors.length > 0) {
-          throw new Error(`旧 IO 表格式与预定义格式不一致：\n${templateErrors.join('\n')}`);
-        }
+  const occupiedMap: OccupiedRowMap = {};
+  const existingData: ExistingSheetData = {};
+  const emptyPoints: CabinetEmptyPoints = {};
+  const pointUsage: CabinetPointUsage = {};
+  const allCabinetNames: string[] = [];
+  const warnings: string[] = [];
+  const errors: string[] = [];
 
-        const occupiedMap: OccupiedRowMap = {};
-        const existingData: ExistingSheetData = {};
-        const emptyPoints: CabinetEmptyPoints = {};
-        const pointUsage: CabinetPointUsage = {};
-        const allCabinetNames: string[] = [];
-        const warnings: string[] = [];
-        const errors: string[] = [];
+  const matchedCabinets: string[] = [];
+  const unmatchedCabinets: string[] = [];
+  const missingCabinets: string[] = [];
 
-        const matchedCabinets: string[] = [];
-        const unmatchedCabinets: string[] = [];
-        const missingCabinets: string[] = [];
+  let totalOccupiedDI = 0;
+  let totalOccupiedDO = 0;
+  let totalOccupiedAI = 0;
+  let totalOccupiedAO = 0;
 
-        let totalOccupiedDI = 0;
-        let totalOccupiedDO = 0;
-        let totalOccupiedAI = 0;
-        let totalOccupiedAO = 0;
+  const configs = Array.isArray(config) ? config : [config];
+  const configCabinetContexts = configs.flatMap((plcConfig) =>
+    plcConfig.cabinets.map((cabinet) => ({ plcConfig, cabinet }))
+  );
+  const configCabinetNames = configCabinetContexts.map(({ cabinet }) => normalizeCabinetName(cabinet.name));
 
-        const configs = Array.isArray(config) ? config : [config];
-        const configCabinetContexts = configs.flatMap((plcConfig) =>
-          plcConfig.cabinets.map((cabinet) => ({ plcConfig, cabinet }))
-        );
-        const configCabinetNames = configCabinetContexts.map(({ cabinet }) => normalizeCabinetName(cabinet.name));
-
-        // 优先从 Config 表和 IO点位统计表读取旧表的模块配置与模块点数
-        const parsedConfig = parseConfigFromSheet(workbook, file.name);
-        const parsedCabinetMap = new Map<string, ParsedCabinet>();
-        if (parsedConfig) {
-          const parsedCabinetNames = new Set<string>();
-          parsedConfig.cabinets.forEach((cab) => {
-            const normalizedName = normalizeCabinetName(cab.name);
-            if (!normalizedName || parsedCabinetNames.has(normalizedName)) {
-              throw new Error(`旧 IO 表格式与预定义格式不一致：\nConfig 中存在重复或为空的盘柜名称“${cab.name}”`);
-            }
-            parsedCabinetNames.add(normalizedName);
-            parsedCabinetMap.set(normalizedName, cab);
-          });
-          if (parsedConfig.warnings) {
-            warnings.push(...parsedConfig.warnings);
-          }
-        }
-
-        // 系统自动生成的固定 sheet（非盘柜数据），跳过不作为未匹配项
-        const fixedSheetNames = IO_WORKBOOK_TEMPLATE.fixedSheets.map((name) => name.toLocaleLowerCase());
-
-        // 遍历所有 sheet，匹配盘柜名
-        for (const sheetName of workbook.SheetNames) {
-          // 跳过固定 sheet（表格说明、Config、IO点位统计），这些是系统生成的非盘柜 sheet
-          if (fixedSheetNames.includes(sheetName.toLocaleLowerCase())) continue;
-
-          const normalizedSheetName = normalizeCabinetName(sheetName.replace(/_io$/i, ''));
-          const matchIdx = configCabinetNames.findIndex((cn) => cn === normalizedSheetName);
-
-          const sheet = workbook.Sheets[sheetName];
-          if (!sheet || !sheet['!ref']) continue;
-
-          const isMatched = matchIdx !== -1;
-          const matchedContext = isMatched ? configCabinetContexts[matchIdx] : undefined;
-          const cabinetName = matchedContext?.cabinet.name || sheetName.replace(/_io$/i, '').trim();
-
-          if (isMatched) {
-            matchedCabinets.push(cabinetName);
-          } else {
-            unmatchedCabinets.push(sheetName);
-          }
-          allCabinetNames.push(cabinetName);
-
-          // 解析该 sheet 的 IO 数据行
-          const { rows: ioRows, errors: ioTypeErrors } = extractIORows(sheet, sheetName);
-          if (ioTypeErrors.length > 0) {
-            throw new Error(`L列 IO Type 与J列 IO Address 校验失败，请修改后重新导入：\n${ioTypeErrors.join('\n')}`);
-          }
-
-          // 按类型分组
-          const ioPointsByType: Record<string, IORowData[]> = {
-            DI: [],
-            DO: [],
-            AI: [],
-            AO: [],
-          };
-          for (const row of ioRows) {
-            ioPointsByType[row.ioType].push(row);
-          }
-
-          // 初始化该盘柜的占用位图、已有数据和空点位统计
-          occupiedMap[cabinetName] = {
-            DI: new Set(),
-            DO: new Set(),
-            AI: new Set(),
-            AO: new Set(),
-          };
-          existingData[cabinetName] = [];
-          emptyPoints[cabinetName] = { DI: 0, DO: 0, AI: 0, AO: 0 };
-          pointUsage[cabinetName] = {
-            DI: { total: 0, occupied: 0, empty: 0 },
-            DO: { total: 0, occupied: 0, empty: 0 },
-            AI: { total: 0, occupied: 0, empty: 0 },
-            AO: { total: 0, occupied: 0, empty: 0 },
-          };
-
-          // 对每种 IO 类型排序并标记占用
-          const ioTypes: ('DI' | 'DO' | 'AI' | 'AO')[] = ['DI', 'DO', 'AI', 'AO'];
-
-          // 当前配置下该盘柜的模块大小（用于与旧表结构做交叉校验）
-          const cabinetConfig = matchedContext?.cabinet;
-          const cabinetPLCConfig = matchedContext?.plcConfig;
-          const moduleSizes = {
-            DI: cabinetPLCConfig?.diModuleSize ?? configs[0].diModuleSize,
-            DO: cabinetPLCConfig?.doModuleSize ?? configs[0].doModuleSize,
-            AI: cabinetPLCConfig?.aiModuleSize ?? configs[0].aiModuleSize,
-            AO: cabinetPLCConfig?.aoModuleSize ?? configs[0].aoModuleSize,
-          };
-          for (const ioType of ioTypes) {
-            const points = sortIOPointsForAllocation(ioPointsByType[ioType]);
-
-            let occupiedCount = 0;
-            points.forEach((point, index) => {
-              if (point.occupied) {
-                occupiedMap[cabinetName][ioType].add(index);
-                occupiedCount++;
-
-                // 收集该已占用行的 O-T 列（col 14-19）和 Feature 列（col 12）数据
-                const colValues: { col: number; value: string; cell?: XLSX.CellObject }[] = [];
-                for (let col: number = IO_DETAIL_COLUMNS.tagName.index; col <= IO_DETAIL_COLUMNS.interlockTestRemark.index; col++) {
-                  if (col === IO_DETAIL_COLUMNS.tagNameLength.index) continue;
-                  const cellRef = XLSX.utils.encode_cell({ r: point.row, c: col });
-                  const cell = sheet[cellRef];
-                  const val = getCellString(cell);
-                  // 即使单元格为空，也要保留原有填充色、字体色和删除线等样式。
-                  if (cell && (val || cell.f || cell.s)) {
-                    colValues.push({ col, value: val, cell: { ...cell } });
-                  }
-                }
-                const featureCell = sheet[XLSX.utils.encode_cell({ r: point.row, c: IO_DETAIL_COLUMNS.feature.index })];
-                const feature = getCellString(featureCell) || undefined;
-                const cancelled = Array.from(
-                  { length: IO_DETAIL_COLUMNS.equipmentId.index - IO_DETAIL_COLUMNS.tagName.index + 1 },
-                  (_, offset) => sheet[XLSX.utils.encode_cell({
-                    r: point.row,
-                    c: IO_DETAIL_COLUMNS.tagName.index + offset,
-                  })],
-                ).some(hasExcelCellStrikethrough);
-
-                existingData[cabinetName].push({
-                  row: point.row,
-                  ioAddress: point.ioAddress,
-                  ioType: point.ioType,
-                  station: point.station,
-                  colValues,
-                  feature,
-                  cancelled,
-                });
-              }
-            });
-
-            if (ioType === 'DI') totalOccupiedDI += occupiedCount;
-            else if (ioType === 'DO') totalOccupiedDO += occupiedCount;
-            else if (ioType === 'AI') totalOccupiedAI += occupiedCount;
-            else if (ioType === 'AO') totalOccupiedAO += occupiedCount;
-
-            // 计算总点位：优先以 Config 表中的模块配置为准，否则使用旧表自身行数
-            let totalRowsInOldSheet = points.length;
-            const parsedCabinet = isMatched ? parsedCabinetMap.get(normalizeCabinetName(cabinetName)) : undefined;
-            if (parsedCabinet && parsedConfig) {
-              const moduleCount = parsedCabinet.stations.reduce(
-                (sum, station) => sum + station.slots.filter((s) => s.moduleType === ioType).length,
-                0,
-              );
-              const parsedPLC = parsedConfig.plcs.find((plc) =>
-                plc.cabinets.some((cabinet) => normalizeCabinetName(cabinet.name) === normalizeCabinetName(cabinetName))
-              );
-              const parsedModuleSize = (parsedPLC?.moduleSizes ?? parsedConfig.moduleSizes)[ioType];
-              totalRowsInOldSheet = moduleCount * parsedModuleSize;
-            }
-
-            const emptyCount = Math.max(0, totalRowsInOldSheet - occupiedCount);
-            emptyPoints[cabinetName][ioType] = emptyCount;
-            pointUsage[cabinetName][ioType] = {
-              total: totalRowsInOldSheet,
-              occupied: occupiedCount,
-              empty: emptyCount,
-            };
-
-            // 与当前配置做交叉校验：旧表总点位应等于当前配置总容量
-            if (cabinetConfig) {
-              const totalAvailableFromConfig = calculateTotalPoints(cabinetConfig, ioType, moduleSizes[ioType]);
-              if (totalAvailableFromConfig > 0 && totalRowsInOldSheet !== totalAvailableFromConfig) {
-                warnings.push(
-                  `盘柜 "${cabinetName}"：旧表 ${ioType} 总点位 (${totalRowsInOldSheet}) 与当前配置 (${totalAvailableFromConfig}) 不一致；生成初始模块配置后请检查`,
-                );
-              }
-            }
-          }
-
-          // ─── Panel 设备行校验 ───
-          const panelRows = ioRows.filter((r) => r.equipment && r.equipment.toLowerCase() === 'panel');
-          const panelOccupied = panelRows.filter((r) => r.occupied);
-          if (panelRows.length > 0 && panelOccupied.length !== panelRows.length) {
-            warnings.push(
-              `盘柜 "${cabinetName}"：Panel 设备行中有 ${panelRows.length - panelOccupied.length} 个未占用的点位`,
-            );
-          }
-
-          // ─── 模块一致性校验 ───
-          const effectiveDiModuleSize = diModuleSize ?? cabinetPLCConfig?.diModuleSize ?? configs[0].diModuleSize;
-          const diPoints = ioPointsByType['DI'];
-          if (effectiveDiModuleSize > 0 && diPoints.length > 0) {
-            if (diPoints.length % effectiveDiModuleSize !== 0) {
-              warnings.push(
-                `盘柜 "${cabinetName}"：DI 总点数 ${diPoints.length} 不是模块大小 ${effectiveDiModuleSize} 的整数倍`,
-              );
-            }
-          }
-
-          // ─── 容量警告 ───
-          if (cabinetConfig) {
-            for (const type of ioTypes) {
-              const totalAvailable = calculateTotalPoints(cabinetConfig, type, moduleSizes[type]);
-              const occupied = occupiedMap[cabinetName][type].size;
-              if (totalAvailable > 0 && occupied > totalAvailable) {
-                warnings.push(
-                  `盘柜 "${cabinetName}"：已占用 ${type} 点数 (${occupied}) 超过模块容量 (${totalAvailable})`,
-                );
-              }
-            }
-          }
-        }
-
-        // 补充 Config 表中有但盘柜 sheet 中未出现的盘柜（occupied=0）
-        if (parsedConfig) {
-          const ioTypes: ('DI' | 'DO' | 'AI' | 'AO')[] = ['DI', 'DO', 'AI', 'AO'];
-          for (const parsedCab of parsedConfig.cabinets) {
-            if (!pointUsage[parsedCab.name]) {
-              pointUsage[parsedCab.name] = {
-                DI: { total: 0, occupied: 0, empty: 0 },
-                DO: { total: 0, occupied: 0, empty: 0 },
-                AI: { total: 0, occupied: 0, empty: 0 },
-                AO: { total: 0, occupied: 0, empty: 0 },
-              };
-              emptyPoints[parsedCab.name] = { DI: 0, DO: 0, AI: 0, AO: 0 };
-              allCabinetNames.push(parsedCab.name);
-            }
-            for (const ioType of ioTypes) {
-              const moduleCount = parsedCab.stations.reduce(
-                (sum, station) => sum + station.slots.filter((s) => s.moduleType === ioType).length,
-                0,
-              );
-              const parsedPLC = parsedConfig.plcs.find((plc) =>
-                plc.cabinets.some((cabinet) => normalizeCabinetName(cabinet.name) === normalizeCabinetName(parsedCab.name))
-              );
-              const moduleSize = (parsedPLC?.moduleSizes ?? parsedConfig.moduleSizes)[ioType];
-              const total = moduleCount * moduleSize;
-              const occupied = pointUsage[parsedCab.name][ioType].occupied;
-              pointUsage[parsedCab.name][ioType] = {
-                total,
-                occupied,
-                empty: Math.max(0, total - occupied),
-              };
-              emptyPoints[parsedCab.name][ioType] = Math.max(0, total - occupied);
-            }
-          }
-        }
-
-        // 检查缺失的盘柜（配置中有但 Excel 中没有）
-        for (const { cabinet } of configCabinetContexts) {
-          if (!matchedCabinets.includes(cabinet.name)) {
-            missingCabinets.push(cabinet.name);
-          }
-        }
-
-        const valid = errors.length === 0;
-
-        if (missingCabinets.length > 0) {
-          warnings.push(`以下盘柜在 Excel 中未找到: ${missingCabinets.join(', ')}`);
-        }
-        if (unmatchedCabinets.length > 0) {
-          warnings.push(`以下 Excel sheet 未匹配当前配置中的盘柜: ${unmatchedCabinets.join(', ')}`);
-        }
-
-        const validation: IOSheetValidation = {
-          valid,
-          warnings,
-          errors,
-          details: {
-            cabinetCount: matchedCabinets.length,
-            matchedCabinets,
-            unmatchedCabinets,
-            missingCabinets,
-            totalOccupiedDI,
-            totalOccupiedDO,
-            totalOccupiedAI,
-            totalOccupiedAO,
-          },
-        };
-
-        resolve({ occupiedMap, validation, existingData, emptyPoints, pointUsage, allCabinetNames, parsedConfig });
-      } catch (err) {
-        reject(err);
+  // 优先从 Config 表和 IO点位统计表读取旧表的模块配置与模块点数
+  const parsedConfig = parseConfigFromSheet(workbook, fileName);
+  const parsedCabinetMap = new Map<string, ParsedCabinet>();
+  if (parsedConfig) {
+    const parsedCabinetNames = new Set<string>();
+    parsedConfig.cabinets.forEach((cab) => {
+      const normalizedName = normalizeCabinetName(cab.name);
+      if (!normalizedName || parsedCabinetNames.has(normalizedName)) {
+        throw new Error(`旧 IO 表格式与预定义格式不一致：\nConfig 中存在重复或为空的盘柜名称“${cab.name}”`);
       }
+      parsedCabinetNames.add(normalizedName);
+      parsedCabinetMap.set(normalizedName, cab);
+    });
+    if (parsedConfig.warnings) {
+      warnings.push(...parsedConfig.warnings);
+    }
+  }
+
+  // 系统自动生成的固定 sheet（非盘柜数据），跳过不作为未匹配项
+  const fixedSheetNames = IO_WORKBOOK_TEMPLATE.fixedSheets.map((name) => name.toLocaleLowerCase());
+
+  // 遍历所有 sheet，匹配盘柜名
+  for (const sheetName of workbook.SheetNames) {
+    // 跳过固定 sheet（表格说明、Config、IO点位统计），这些是系统生成的非盘柜 sheet
+    if (fixedSheetNames.includes(sheetName.toLocaleLowerCase())) continue;
+
+    const normalizedSheetName = normalizeCabinetName(sheetName.replace(/_io$/i, ''));
+    const matchIdx = configCabinetNames.findIndex((cn) => cn === normalizedSheetName);
+
+    const sheet = workbook.Sheets[sheetName];
+    if (!sheet || !sheet['!ref']) continue;
+
+    const isMatched = matchIdx !== -1;
+    const matchedContext = isMatched ? configCabinetContexts[matchIdx] : undefined;
+    const cabinetName = matchedContext?.cabinet.name || sheetName.replace(/_io$/i, '').trim();
+
+    if (isMatched) {
+      matchedCabinets.push(cabinetName);
+    } else {
+      unmatchedCabinets.push(sheetName);
+    }
+    allCabinetNames.push(cabinetName);
+
+    // 解析该 sheet 的 IO 数据行
+    const { rows: ioRows, errors: ioTypeErrors } = extractIORows(sheet, sheetName);
+    if (ioTypeErrors.length > 0) {
+      throw new Error(`L列 IO Type 与J列 IO Address 校验失败，请修改后重新导入：\n${ioTypeErrors.join('\n')}`);
+    }
+
+    // 按类型分组
+    const ioPointsByType: Record<string, IORowData[]> = {
+      DI: [],
+      DO: [],
+      AI: [],
+      AO: [],
+    };
+    for (const row of ioRows) {
+      ioPointsByType[row.ioType].push(row);
+    }
+
+    // 初始化该盘柜的占用位图、已有数据和空点位统计
+    occupiedMap[cabinetName] = {
+      DI: new Set(),
+      DO: new Set(),
+      AI: new Set(),
+      AO: new Set(),
+    };
+    existingData[cabinetName] = [];
+    emptyPoints[cabinetName] = { DI: 0, DO: 0, AI: 0, AO: 0 };
+    pointUsage[cabinetName] = {
+      DI: { total: 0, occupied: 0, empty: 0 },
+      DO: { total: 0, occupied: 0, empty: 0 },
+      AI: { total: 0, occupied: 0, empty: 0 },
+      AO: { total: 0, occupied: 0, empty: 0 },
     };
 
-    reader.onerror = () => {
-      reject(new Error('读取 Excel 文件失败'));
-    };
+    // 对每种 IO 类型排序并标记占用
+    const ioTypes: ('DI' | 'DO' | 'AI' | 'AO')[] = ['DI', 'DO', 'AI', 'AO'];
 
-    reader.readAsArrayBuffer(file);
-  });
+    // 当前配置下该盘柜的模块大小（用于与旧表结构做交叉校验）
+    const cabinetConfig = matchedContext?.cabinet;
+    const cabinetPLCConfig = matchedContext?.plcConfig;
+    const moduleSizes = {
+      DI: cabinetPLCConfig?.diModuleSize ?? configs[0].diModuleSize,
+      DO: cabinetPLCConfig?.doModuleSize ?? configs[0].doModuleSize,
+      AI: cabinetPLCConfig?.aiModuleSize ?? configs[0].aiModuleSize,
+      AO: cabinetPLCConfig?.aoModuleSize ?? configs[0].aoModuleSize,
+    };
+    for (const ioType of ioTypes) {
+      const points = sortIOPointsForAllocation(ioPointsByType[ioType]);
+
+      let occupiedCount = 0;
+      points.forEach((point, index) => {
+        if (point.occupied) {
+          occupiedMap[cabinetName][ioType].add(index);
+          occupiedCount++;
+
+          // 收集该已占用行的 O-T 列（col 14-19）和 Feature 列（col 12）数据
+          const colValues: { col: number; value: string; cell?: XLSX.CellObject }[] = [];
+          for (let col: number = IO_DETAIL_COLUMNS.tagName.index; col <= IO_DETAIL_COLUMNS.interlockTestRemark.index; col++) {
+            if (col === IO_DETAIL_COLUMNS.tagNameLength.index) continue;
+            const cellRef = XLSX.utils.encode_cell({ r: point.row, c: col });
+            const cell = sheet[cellRef];
+            const val = getCellString(cell);
+            // 即使单元格为空，也要保留原有填充色、字体色和删除线等样式。
+            if (cell && (val || cell.f || cell.s)) {
+              colValues.push({ col, value: val, cell: { ...cell } });
+            }
+          }
+          const featureCell = sheet[XLSX.utils.encode_cell({ r: point.row, c: IO_DETAIL_COLUMNS.feature.index })];
+          const feature = getCellString(featureCell) || undefined;
+          const cancelled = Array.from(
+            { length: IO_DETAIL_COLUMNS.equipmentId.index - IO_DETAIL_COLUMNS.tagName.index + 1 },
+            (_, offset) => sheet[XLSX.utils.encode_cell({
+              r: point.row,
+              c: IO_DETAIL_COLUMNS.tagName.index + offset,
+            })],
+          ).some(hasExcelCellStrikethrough);
+
+          existingData[cabinetName].push({
+            row: point.row,
+            ioAddress: point.ioAddress,
+            ioType: point.ioType,
+            station: point.station,
+            colValues,
+            feature,
+            cancelled,
+          });
+        }
+      });
+
+      if (ioType === 'DI') totalOccupiedDI += occupiedCount;
+      else if (ioType === 'DO') totalOccupiedDO += occupiedCount;
+      else if (ioType === 'AI') totalOccupiedAI += occupiedCount;
+      else if (ioType === 'AO') totalOccupiedAO += occupiedCount;
+
+      // 计算总点位：优先以 Config 表中的模块配置为准，否则使用旧表自身行数
+      let totalRowsInOldSheet = points.length;
+      const parsedCabinet = isMatched ? parsedCabinetMap.get(normalizeCabinetName(cabinetName)) : undefined;
+      if (parsedCabinet && parsedConfig) {
+        const moduleCount = parsedCabinet.stations.reduce(
+          (sum, station) => sum + station.slots.filter((s) => s.moduleType === ioType).length,
+          0,
+        );
+        const parsedPLC = parsedConfig.plcs.find((plc) =>
+          plc.cabinets.some((cabinet) => normalizeCabinetName(cabinet.name) === normalizeCabinetName(cabinetName))
+        );
+        const parsedModuleSize = (parsedPLC?.moduleSizes ?? parsedConfig.moduleSizes)[ioType];
+        totalRowsInOldSheet = moduleCount * parsedModuleSize;
+      }
+
+      const emptyCount = Math.max(0, totalRowsInOldSheet - occupiedCount);
+      emptyPoints[cabinetName][ioType] = emptyCount;
+      pointUsage[cabinetName][ioType] = {
+        total: totalRowsInOldSheet,
+        occupied: occupiedCount,
+        empty: emptyCount,
+      };
+
+      // 与当前配置做交叉校验：旧表总点位应等于当前配置总容量
+      if (cabinetConfig) {
+        const totalAvailableFromConfig = calculateTotalPoints(cabinetConfig, ioType, moduleSizes[ioType]);
+        if (totalAvailableFromConfig > 0 && totalRowsInOldSheet !== totalAvailableFromConfig) {
+          warnings.push(
+            `盘柜 "${cabinetName}"：旧表 ${ioType} 总点位 (${totalRowsInOldSheet}) 与当前配置 (${totalAvailableFromConfig}) 不一致；生成初始模块配置后请检查`,
+          );
+        }
+      }
+    }
+
+    // ─── Panel 设备行校验 ───
+    const panelRows = ioRows.filter((r) => r.equipment && r.equipment.toLowerCase() === 'panel');
+    const panelOccupied = panelRows.filter((r) => r.occupied);
+    if (panelRows.length > 0 && panelOccupied.length !== panelRows.length) {
+      warnings.push(
+        `盘柜 "${cabinetName}"：Panel 设备行中有 ${panelRows.length - panelOccupied.length} 个未占用的点位`,
+      );
+    }
+
+    // ─── 模块一致性校验 ───
+    const effectiveDiModuleSize = diModuleSize ?? cabinetPLCConfig?.diModuleSize ?? configs[0].diModuleSize;
+    const diPoints = ioPointsByType['DI'];
+    if (effectiveDiModuleSize > 0 && diPoints.length > 0) {
+      if (diPoints.length % effectiveDiModuleSize !== 0) {
+        warnings.push(
+          `盘柜 "${cabinetName}"：DI 总点数 ${diPoints.length} 不是模块大小 ${effectiveDiModuleSize} 的整数倍`,
+        );
+      }
+    }
+
+    // ─── 容量警告 ───
+    if (cabinetConfig) {
+      for (const type of ioTypes) {
+        const totalAvailable = calculateTotalPoints(cabinetConfig, type, moduleSizes[type]);
+        const occupied = occupiedMap[cabinetName][type].size;
+        if (totalAvailable > 0 && occupied > totalAvailable) {
+          warnings.push(
+            `盘柜 "${cabinetName}"：已占用 ${type} 点数 (${occupied}) 超过模块容量 (${totalAvailable})`,
+          );
+        }
+      }
+    }
+  }
+
+  // 补充 Config 表中有但盘柜 sheet 中未出现的盘柜（occupied=0）
+  if (parsedConfig) {
+    const ioTypes: ('DI' | 'DO' | 'AI' | 'AO')[] = ['DI', 'DO', 'AI', 'AO'];
+    for (const parsedCab of parsedConfig.cabinets) {
+      if (!pointUsage[parsedCab.name]) {
+        pointUsage[parsedCab.name] = {
+          DI: { total: 0, occupied: 0, empty: 0 },
+          DO: { total: 0, occupied: 0, empty: 0 },
+          AI: { total: 0, occupied: 0, empty: 0 },
+          AO: { total: 0, occupied: 0, empty: 0 },
+        };
+        emptyPoints[parsedCab.name] = { DI: 0, DO: 0, AI: 0, AO: 0 };
+        allCabinetNames.push(parsedCab.name);
+      }
+      for (const ioType of ioTypes) {
+        const moduleCount = parsedCab.stations.reduce(
+          (sum, station) => sum + station.slots.filter((s) => s.moduleType === ioType).length,
+          0,
+        );
+        const parsedPLC = parsedConfig.plcs.find((plc) =>
+          plc.cabinets.some((cabinet) => normalizeCabinetName(cabinet.name) === normalizeCabinetName(parsedCab.name))
+        );
+        const moduleSize = (parsedPLC?.moduleSizes ?? parsedConfig.moduleSizes)[ioType];
+        const total = moduleCount * moduleSize;
+        const occupied = pointUsage[parsedCab.name][ioType].occupied;
+        pointUsage[parsedCab.name][ioType] = {
+          total,
+          occupied,
+          empty: Math.max(0, total - occupied),
+        };
+        emptyPoints[parsedCab.name][ioType] = Math.max(0, total - occupied);
+      }
+    }
+  }
+
+  // 检查缺失的盘柜（配置中有但 Excel 中没有）
+  for (const { cabinet } of configCabinetContexts) {
+    if (!matchedCabinets.includes(cabinet.name)) {
+      missingCabinets.push(cabinet.name);
+    }
+  }
+
+  const valid = errors.length === 0;
+
+  if (missingCabinets.length > 0) {
+    warnings.push(`以下盘柜在 Excel 中未找到: ${missingCabinets.join(', ')}`);
+  }
+  if (unmatchedCabinets.length > 0) {
+    warnings.push(`以下 Excel sheet 未匹配当前配置中的盘柜: ${unmatchedCabinets.join(', ')}`);
+  }
+
+  const validation: IOSheetValidation = {
+    valid,
+    warnings,
+    errors,
+    details: {
+      cabinetCount: matchedCabinets.length,
+      matchedCabinets,
+      unmatchedCabinets,
+      missingCabinets,
+      totalOccupiedDI,
+      totalOccupiedDO,
+      totalOccupiedAI,
+      totalOccupiedAO,
+    },
+  };
+
+  return { occupiedMap, validation, existingData, emptyPoints, pointUsage, allCabinetNames, parsedConfig };
 }
 
 // ─── 内部辅助函数 ──────────────────────────────────────────

@@ -18,8 +18,16 @@ import { Plus, Trash2, RotateCcw, Edit2, Check, X, Settings, Download, Upload, G
 import { useConfigStore } from '../store/configStore';
 import { DeviceTypeConfig, PresetPointConfig, CustomDevicePoint, PRESET_DEVICE_TYPES } from '../types';
 import { generateDevicePoints } from '../export/tools/TagNameGenerator';
+import { findMatchingDeviceType } from '../export/tools/DeviceInfoImporter';
 import ValveDeviceModal from './ValveDeviceModal';
 import CustomDevicePointsModal from './CustomDevicePointsModal';
+
+const pointColumns = [
+  { type: 'DI', field: 'diPoints', color: 'text-yellow-400' },
+  { type: 'DO', field: 'doPoints', color: 'text-blue-400' },
+  { type: 'AI', field: 'aiPoints', color: 'text-purple-400' },
+  { type: 'AO', field: 'aoPoints', color: 'text-green-400' },
+] as const;
 
 export const DeviceTypeConfigPanel = () => {
   const {
@@ -72,8 +80,27 @@ export const DeviceTypeConfigPanel = () => {
   const [importError, setImportError] = useState<string>('');
   const [customPointsModalOpen, setCustomPointsModalOpen] = useState(false);
   const [pendingEditId, setPendingEditId] = useState<string | null>(null);
+  const [pointPreview, setPointPreview] = useState<{
+    type: CustomDevicePoint['ioType'];
+    deviceName: string;
+    points: CustomDevicePoint[];
+  } | null>(null);
+  const previewTrigger = useRef<HTMLButtonElement | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const openPointPreview = (device: DeviceTypeConfig, type: CustomDevicePoint['ioType'], trigger: HTMLButtonElement) => {
+    const prefix = device.name + '_';
+    const points = generateDevicePoints(device.name, device)
+      .filter(point => point.ioType === type)
+      .map(point => ({
+        ...point,
+        tagName: point.tagName.startsWith(prefix) ? point.tagName.slice(prefix.length) : point.tagName,
+        comment: point.comment.startsWith(prefix) ? point.comment.slice(prefix.length) : point.comment,
+      }));
+    previewTrigger.current = trigger;
+    setPointPreview({ deviceName: device.name, type, points });
+  };
 
   // 判断是否为阀门设备（使用弹窗配置）
   const isValveDevice = (device: DeviceTypeConfig) => {
@@ -135,24 +162,18 @@ export const DeviceTypeConfigPanel = () => {
     updateDeviceType(updatedDevice.id, updatedDevice);
   };
 
-  const calculatePoints = (device: DeviceTypeConfig, preset: any) => {
-    const inputValves = device.inputValves || 0;
-    const outputValves = device.outputValves || 0;
-    const totalValves = inputValves + outputValves;
-    
-    if (preset.configType === 'dry-contact') {
+  const calculatePoints = (device: DeviceTypeConfig, preset: PresetPointConfig) => {
+    if (preset.configType === 'dry-contact' || preset.configType === 'ethernet') {
+      const points = generateDevicePoints(device.name, {
+        ...device,
+        currentConfigType: preset.configType,
+        onlyPT: false,
+      });
       return {
-        diPoints: 4 + totalValves,
-        doPoints: totalValves,
-        aiPoints: 1,
-        aoPoints: 0,
-      };
-    } else if (preset.configType === 'ethernet') {
-      return {
-        diPoints: 0,
-        doPoints: totalValves,
-        aiPoints: 0,
-        aoPoints: 0,
+        diPoints: points.filter(point => point.ioType === 'DI').length,
+        doPoints: points.filter(point => point.ioType === 'DO').length,
+        aiPoints: points.filter(point => point.ioType === 'AI').length,
+        aoPoints: points.filter(point => point.ioType === 'AO').length,
       };
     }
     return {
@@ -176,14 +197,22 @@ export const DeviceTypeConfigPanel = () => {
     if (preset.configType) {
       updates.currentConfigType = preset.configType;
     }
+    if ((device.name === 'VMP' || device.name === 'VDP') && preset.configType) {
+      updates.onlyPT = false;
+    }
     updateDeviceType(device.id, updates);
   };
 
   const handleAddDevice = () => {
-    if (newDeviceName.trim()) {
-      addDeviceType(newDeviceName.trim());
-      setNewDeviceName('');
+    const name = newDeviceName.trim();
+    if (!name) return;
+    if (findMatchingDeviceType(deviceTypes, name)) {
+      setImportError(`设备类型或别名「${name}」已存在。`);
+      return;
     }
+    addDeviceType(name);
+    setNewDeviceName('');
+    setImportError('');
   };
 
   const startEdit = (device: DeviceTypeConfig) => {
@@ -209,7 +238,8 @@ export const DeviceTypeConfigPanel = () => {
       tempAlarm: device.tempAlarm,
       statusFeedback: device.statusFeedback,
       selectedPresetName: device.selectedPresetName
-        || (matchingPresets.length === 1 ? matchingPresets[0].name : undefined),
+        || (matchingPresets.length === 1 && !(device.name === 'LAU' && device.customPoints?.length)
+          ? matchingPresets[0].name : undefined),
     });
   };
 
@@ -224,8 +254,8 @@ export const DeviceTypeConfigPanel = () => {
       const currentDevice = deviceTypes.find(d => d.id === editingId);
       if (!currentDevice) return;
 
-      // DET 有两个 DI=3 的预设，必须保留预设名称才能区分 SF 与 A0。
-      if (currentDevice.name === 'DET') {
+      // DET 和 LAU 的内置预设自带完整点位定义。
+      if (currentDevice.name === 'DET' || currentDevice.name === 'LAU') {
         const selectedPreset = currentDevice.presetConfigs.find((preset) =>
           preset.name === editValues.selectedPresetName
           && preset.diPoints === (editValues.diPoints ?? 0)
@@ -309,6 +339,7 @@ export const DeviceTypeConfigPanel = () => {
       );
       updateDeviceType(pendingEditId, {
         ...editValues,
+        ...(deviceTypes.find(device => device.id === pendingEditId)?.name === 'LAU' ? { selectedPresetName: undefined } : {}),
         diPoints: counts.DI,
         doPoints: counts.DO,
         aiPoints: counts.AI,
@@ -596,6 +627,7 @@ export const DeviceTypeConfigPanel = () => {
                                 const currentAo = editValues.aoPoints ?? device.aoPoints;
                                 const selectedIndex = device.presetConfigs.findIndex(p => p.name === editValues.selectedPresetName);
                                 if (selectedIndex >= 0) return selectedIndex.toString();
+                                if (device.name === 'LAU') return '-1';
                                 return device.presetConfigs.findIndex(p =>
                                   p.diPoints === currentDi &&
                                   p.doPoints === currentDo &&
@@ -618,6 +650,7 @@ export const DeviceTypeConfigPanel = () => {
                               }}
                               className="w-full bg-gray-700 text-white px-1 py-0.5 rounded text-xs text-center border border-gray-600 focus:border-orange-500 focus:outline-none"
                             >
+                              {device.name === 'LAU' && <option value="-1" disabled>自定义</option>}
                               {device.presetConfigs.map((preset, idx) => (
                                 <option key={idx} value={idx}>
                                   {preset.name}
@@ -695,6 +728,9 @@ export const DeviceTypeConfigPanel = () => {
                           (状态反馈)
                         </span>
                       )}
+                      {(device.name === 'VDP' || device.name === 'VMP') && device.onlyPT && device.currentConfigType !== 'ethernet' && (
+                        <span className="ml-1 text-xs text-cyan-400">（仅 PT）</span>
+                      )}
                       {device.aliases.length > 0 && (
                         <span className="ml-1 text-xs text-gray-400">
                           ({device.aliases.join(', ')})
@@ -704,10 +740,19 @@ export const DeviceTypeConfigPanel = () => {
                         <span className="ml-1 text-xs text-gray-500">(自定义)</span>
                       )}
                     </td>
-                    <td className="px-2 py-1 text-center text-yellow-400 align-middle">{device.diPoints}</td>
-                    <td className="px-2 py-1 text-center text-blue-400 align-middle">{device.doPoints}</td>
-                    <td className="px-2 py-1 text-center text-purple-400 align-middle">{device.aiPoints}</td>
-                    <td className="px-2 py-1 text-center text-green-400 align-middle">{device.aoPoints}</td>
+                    {pointColumns.map(({ type, field, color }) => (
+                      <td key={type} className="px-2 py-1 text-center align-middle">
+                        <button
+                          type="button"
+                          aria-haspopup="dialog"
+                          aria-label={`查看 ${device.name} 的 ${type} 点位（${device[field]} 个）`}
+                          onClick={event => openPointPreview(device, type, event.currentTarget)}
+                          className={`rounded px-1 tabular-nums underline decoration-dotted underline-offset-2 hover:bg-gray-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-current ${color}`}
+                        >
+                          {device[field]}
+                        </button>
+                      </td>
+                    ))}
                     <td className="px-2 py-1 text-center align-middle">
                       {device.presetConfigs.length > 0 ? (
                         <span className="text-gray-300 text-xs">
@@ -717,7 +762,8 @@ export const DeviceTypeConfigPanel = () => {
                               if (selectedPreset) return selectedPreset.name;
                             }
                             // 阀门设备使用 currentConfigType 区分干接点/以太网。
-                            if (device.currentConfigType) {
+                            if (device.name === 'LAU' && device.customPoints?.length) return '自定义';
+                            if (device.currentConfigType && device.name !== 'LAU') {
                               const matchedPreset = device.presetConfigs.find(p => p.configType === device.currentConfigType);
                               return matchedPreset ? matchedPreset.name : '-';
                             }
@@ -777,6 +823,7 @@ export const DeviceTypeConfigPanel = () => {
       <div className="mt-2 text-gray-400 text-xs space-y-0.5">
         <p>● 预设设备类型不可删除，可修改点数配置</p>
         <p>● 自定义设备类型可删除和修改</p>
+        <p>● 点击 DI、DO、AI、AO 列的数字可查看该类型的点位名称和注释</p>
         <p>● 拖拽#列可调整设备优先级，影响IO详情表中点位分配顺序</p>
         <p>● 优先级调整会自动同步到设备接线配置</p>
         <p>● 点击重置恢复预设配置</p>
@@ -791,6 +838,22 @@ export const DeviceTypeConfigPanel = () => {
           isOpen={modalOpen}
           onClose={() => setModalOpen(false)}
           onSave={handleModalSave}
+        />
+      )}
+
+      {pointPreview && (
+        <CustomDevicePointsModal
+          isOpen
+          readOnlyTitle={`${pointPreview.deviceName} · ${pointPreview.type} 点位详情`}
+          diPoints={pointPreview.type === 'DI' ? pointPreview.points.length : 0}
+          doPoints={pointPreview.type === 'DO' ? pointPreview.points.length : 0}
+          aiPoints={pointPreview.type === 'AI' ? pointPreview.points.length : 0}
+          aoPoints={pointPreview.type === 'AO' ? pointPreview.points.length : 0}
+          existingCustomPoints={pointPreview.points}
+          onCancel={() => {
+            setPointPreview(null);
+            previewTrigger.current?.focus();
+          }}
         />
       )}
 

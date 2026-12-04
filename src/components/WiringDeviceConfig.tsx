@@ -1,485 +1,560 @@
-/**
- * PLC IO表生成系统 - 设备接线配置组件
- *
- * ===== 功能说明 =====
- * 配置设备类型的接线参数，用于信号接线表页面：
- * - 19种预设设备类型的线型、公共端、预设配置信息
- * - 自定义添加设备类型
- * - 导出/导入接线配置
- * - 重置为预设配置
- * - 打开详细接线配置弹窗（预留）
- *
- * ===== 预设设备类型 =====
- * Alarm、DET、EMO、LAU、SEI、CO2、Gas Cabinet、VDB、VDP、VMB、VMP、VG、
- * Heater、PT、SCR、EEF、PA、ACS、FM
- */
-
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Plus, Trash2, RotateCcw, Settings, Download, Upload, X } from 'lucide-react';
-import { PRESET_DEVICE_TYPES } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, Plus, RotateCcw, Settings, Trash2, Upload, X } from 'lucide-react';
+import { PRESET_DEVICE_TYPES, resolveSignalDeviceAlias } from '../types';
 import { useConfigStore } from '../store/configStore';
+import { findMatchingDeviceType, normalizeDeviceTypeName } from '../export/tools/DeviceInfoImporter';
+import {
+  ANALOG_WIRING, applySignalPreset, calculateSignalCable, DEFAULT_SIGNAL_SECTION,
+  defaultSignalCableOptions, formatSignalCable, isSignalCableSection, migrateSignalCommonTerminal, normalizeSignalCableOptions, parseSignalCable, replaceSignalSection,
+  SIGNAL_CABLE_FORMAT,
+} from '../export/tools/SignalCableSizing';
+import type { SignalCableOptions, SignalCableSegment } from '../export/tools/SignalCableSizing';
 
-// ===== 类型定义 =====
+const STORAGE_KEY = 'signalCableSizingConfig';
+const inputClass = 'rounded border border-gray-600 bg-gray-700 px-2 py-1 text-sm text-white';
+const buttonClass = 'inline-flex items-center gap-1 rounded bg-gray-700 px-2 py-1 text-xs text-gray-200 hover:bg-gray-600';
+const dialogClass = 'max-h-[85vh] w-11/12 max-w-xl space-y-3 overflow-auto rounded-lg border border-gray-700 bg-gray-800 p-4 text-sm text-gray-300';
 
-interface WiringDevice {
-  id: string;
-  name: string;
-  description: string;
-  wireType: string;
-  hasCommonTerminal: boolean;
-  currentPreset: string;
-  isCustom?: boolean;
-  wiringNotConfigured?: boolean; // 标记自定义设备未完成接线配置
+export interface WiringSettings {
+  section: number;
+  doConnection: DoConnectionSettings;
+  options: Record<string, SignalCableOptions>;
+  customNames: string[];
 }
 
-// ===== 工具函数 =====
+const CONTACTS = ['COM', 'NO', 'NC'] as const;
+type RelayContacts = Record<(typeof CONTACTS)[number], string>;
+interface DoConnectionSettings {
+  mode: 'terminal-strip' | 'relay-base';
+  groupCount: 1 | 2;
+  groups: [RelayContacts, RelayContacts];
+  presetVersion: 1;
+}
+const defaultDoConnection = (): DoConnectionSettings => ({
+  mode: 'terminal-strip',
+  groupCount: 2,
+  groups: [{ COM: '3', NC: '2', NO: '4' }, { COM: '6', NC: '7', NO: '5' }],
+  presetVersion: 1,
+});
+const emptySettings = (): WiringSettings => ({
+  section: DEFAULT_SIGNAL_SECTION, doConnection: defaultDoConnection(), options: {}, customNames: [],
+});
+const validSection = isSignalCableSection;
+const hasOwn = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key);
 
-const generateId = () => Math.random().toString(36).substring(2, 9);
-
-// ===== 线型与公共端默认值映射 =====
-
-interface WireDefault {
-  wireType: string;
-  hasCommonTerminal: boolean;
-  currentPreset: string;
+function readDoConnection(value: unknown): DoConnectionSettings {
+  if (value === undefined) return defaultDoConnection();
+  const data = value as DoConnectionSettings;
+  if (!data || !['terminal-strip', 'relay-base'].includes(data.mode) || ![1, 2].includes(data.groupCount)
+    || !Array.isArray(data.groups) || data.groups.length !== 2
+    || data.groups.some(group => !group || CONTACTS.some(contact => typeof group[contact] !== 'string'))) {
+    throw new Error('全局 DO 接线配置格式不正确');
+  }
+  const [first, second] = data.groups;
+  const trimContacts = (group: RelayContacts): RelayContacts => ({
+    COM: group.COM.trim(), NO: group.NO.trim(), NC: group.NC.trim(),
+  });
+  const groups: DoConnectionSettings['groups'] = [trimContacts(first), trimContacts(second)];
+  // The original preset shipped with both groups blank.
+  if (data.presetVersion === undefined && groups.every(group => CONTACTS.every(contact => group[contact] === ''))) {
+    return { ...defaultDoConnection(), mode: data.mode };
+  }
+  return {
+    mode: data.mode,
+    groupCount: data.groupCount,
+    groups,
+    presetVersion: 1,
+  };
 }
 
-const WIRE_DEFAULTS: Record<string, WireDefault> = {
-  Alarm:          { wireType: '2芯屏蔽线', hasCommonTerminal: true,  currentPreset: '标准配置' },
-  Power:          { wireType: '2芯非屏蔽线', hasCommonTerminal: false, currentPreset: '标准配置' },
-  DET:            { wireType: '4芯屏蔽线', hasCommonTerminal: true,  currentPreset: '标准配置' },
-  EMO:            { wireType: '2芯线',     hasCommonTerminal: false, currentPreset: '双触点配置' },
-  LAU:            { wireType: '4芯线',     hasCommonTerminal: false, currentPreset: '标准配置' },
-  SEI:            { wireType: '2芯屏蔽线', hasCommonTerminal: true,  currentPreset: '标准配置' },
-  CO2:            { wireType: '4芯屏蔽线', hasCommonTerminal: true,  currentPreset: '标准配置' },
-  'Gas Cabinet':  { wireType: '多芯线缆',   hasCommonTerminal: true,  currentPreset: '标准配置' },
-  VDB:            { wireType: '多芯线缆',   hasCommonTerminal: true,  currentPreset: '标准配置' },
-  VDP:            { wireType: '多芯线缆',   hasCommonTerminal: true,  currentPreset: '标准配置' },
-  VMB:            { wireType: '多芯线缆',   hasCommonTerminal: true,  currentPreset: '标准配置' },
-  VMP:            { wireType: '多芯线缆',   hasCommonTerminal: true,  currentPreset: '标准配置' },
-  VG:             { wireType: '2芯屏蔽线', hasCommonTerminal: true,  currentPreset: '标准配置' },
-  Heater:         { wireType: '2芯屏蔽线', hasCommonTerminal: true,  currentPreset: '标准配置' },
-  PT:             { wireType: '2芯屏蔽线', hasCommonTerminal: true,  currentPreset: '标准配置' },
-  SCR:            { wireType: '4芯线',     hasCommonTerminal: false, currentPreset: '标准配置' },
-  EEF:            { wireType: '多芯线缆',   hasCommonTerminal: false, currentPreset: '标准配置' },
-  PA:             { wireType: '2芯屏蔽线', hasCommonTerminal: true,  currentPreset: '标准配置' },
-  ACS:            { wireType: '多芯线缆',   hasCommonTerminal: true,  currentPreset: '标准配置' },
-  FM:             { wireType: '2芯屏蔽线', hasCommonTerminal: true,  currentPreset: '标准配置' },
-};
-
-const DEFAULT_WIRE: WireDefault = { wireType: '2芯线', hasCommonTerminal: false, currentPreset: '' };
-
-// 从 PRESET_DEVICE_TYPES（不含 Panel）生成预设接线设备
-const initDevices = (): WiringDevice[] =>
-  PRESET_DEVICE_TYPES
-    .filter((dt) => dt.name !== 'Panel')
-    .map((dt) => ({
-      id: generateId(),
-      name: dt.name,
-      description: dt.description,
-      ...WIRE_DEFAULTS[dt.name],
-    }));
-
-// ===== 组件 =====
-
-export const WiringDeviceConfigPanel: React.FC = () => {
-  const [devices, setDevices] = useState<WiringDevice[]>(initDevices);
-  const [newDeviceName, setNewDeviceName] = useState('');
-  const [selectedDevice, setSelectedDevice] = useState<WiringDevice | null>(null);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [importError, setImportError] = useState('');
-
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // 从全局 store 获取设备类型顺序，用于同步接线配置的排序
-  const storeDeviceTypes = useConfigStore((s) => s.deviceTypes);
-
-  // 同步接线设备的顺序与设备类型配置页面一致
-  useEffect(() => {
-    setDevices((prev) => {
-      // 构建现有接线配置的映射（按 name + isCustom 匹配）
-      const wiringMap = new Map<string, WiringDevice>();
-      prev.forEach((d) => wiringMap.set(d.name, d));
-
-      // 按 store 中的设备顺序重建列表
-      const reordered: WiringDevice[] = [];
-      storeDeviceTypes.forEach((dt) => {
-        if (dt.name === 'Panel') return; // Panel 不需要接线配置
-        const existing = wiringMap.get(dt.name);
-        if (existing) {
-          // 如果已有接线配置，清除未配置标记
-          if (existing.wiringNotConfigured && existing.wireType) {
-            reordered.push({ ...existing, wiringNotConfigured: false });
-          } else {
-            reordered.push(existing);
-          }
-        } else if (dt.isCustom) {
-          // 自定义设备在设备类型配置中存在但接线配置中不存在 → 新增未配置设备
-          reordered.push({
-            id: generateId(),
-            name: dt.name,
-            description: dt.description || '',
-            wireType: '',
-            hasCommonTerminal: false,
-            currentPreset: '',
-            isCustom: true,
-            wiringNotConfigured: true, // 标记为未配置接线
-          });
-        }
-      });
-
-      // 保留仅在接线配置中存在但不在 store 中的设备（安全措施）
-      const storeNames = new Set(storeDeviceTypes.filter(d => d.name !== 'Panel').map(d => d.name));
-      prev.forEach((d) => {
-        if (!storeNames.has(d.name)) {
-          reordered.push(d);
-        }
-      });
-
-      return reordered;
+function readSettings(raw: string): WiringSettings {
+  const data = JSON.parse(raw);
+  if (Array.isArray(data)) {
+    // Legacy files stored labels and one shared setting.
+    const options = data.map(item => {
+      if (typeof item?.name !== 'string' || !item.name.trim() || typeof item.hasCommonTerminal !== 'boolean') {
+        throw new Error('旧接线配置格式不正确');
+      }
+      return [item.name, { ...defaultSignalCableOptions(item.name), ...migrateSignalCommonTerminal(item.name, item.hasCommonTerminal) }] as const;
     });
-  }, [storeDeviceTypes]);
+    return { ...emptySettings(), options: Object.fromEntries(options), customNames: data.filter(item => item.isCustom).map(item => item.name) };
+  }
+  if (!data || !validSection(data.section) || !data.options || typeof data.options !== 'object' || Array.isArray(data.options)
+    || !Array.isArray(data.customNames) || data.customNames.some((name: unknown) => typeof name !== 'string' || !name.trim())) {
+    throw new Error('接线配置格式不正确');
+  }
+  const options = Object.entries<SignalCableOptions & { hasCommonTerminal?: boolean }>(data.options).map(([name, entry]) => {
+    if (!entry || !validSection(entry.section)
+      || !['auto', 'single', 'split'].includes(entry.layout) || !entry.analog || typeof entry.analog !== 'object'
+      || [entry.useDetectorPanel, entry.separateCrackerPower].some(value => value !== undefined && typeof value !== 'boolean')
+      || Array.isArray(entry.analog) || Object.values(entry.analog).some(mode => typeof mode !== 'string' || !hasOwn(ANALOG_WIRING, mode))) {
+      throw new Error('设备接线参数格式不正确');
+    }
+    if (entry.usedCable !== undefined && (!Array.isArray(entry.usedCable) || !entry.usedCable.length
+      || entry.usedCable.some(cable => !cable || !['KVVR', 'KVVRP'].includes(cable.type)
+        || !Number.isSafeInteger(cable.cores) || cable.cores < 1 || !validSection(cable.section))
+      || !Number.isSafeInteger(entry.usedCable.reduce((total, cable) => total + cable.cores, 0)))) {
+      throw new Error(`使用线型格式不正确，请输入 ${SIGNAL_CABLE_FORMAT}。`);
+    }
+    const { hasCommonTerminal, ...current } = entry;
+    if (typeof current.diCommonTerminal === 'boolean' && typeof current.doCommonTerminal === 'boolean') {
+      return [name, normalizeSignalCableOptions(name, current)] as const;
+    }
+    if (typeof hasCommonTerminal === 'boolean') {
+      return [name, normalizeSignalCableOptions(name, { ...current, ...migrateSignalCommonTerminal(name, hasCommonTerminal) })] as const;
+    }
+    throw new Error('公共端配置格式不正确');
+  });
+  return {
+    section: data.section, doConnection: readDoConnection(data.doConnection),
+    customNames: data.customNames, options: Object.fromEntries(options),
+  };
+}
 
-  // 检查是否存在未完成接线配置的自定义设备
-  const hasUnconfiguredDevices = devices.some(
-    (d) => d.isCustom && (d.wiringNotConfigured || !d.wireType)
+function UsedCableInput({ name, cable, suggested, capacityError, onChange }: {
+  name: string;
+  cable?: SignalCableSegment[];
+  suggested: string;
+  capacityError: string;
+  onChange: (cable: SignalCableSegment[] | undefined) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [formatError, setFormatError] = useState(false);
+  const error = formatError ? `格式示例：${SIGNAL_CABLE_FORMAT}。` : capacityError;
+  const errorId = React.useId();
+  const value = draft ?? (cable ? formatSignalCable(cable) : suggested);
+  const commit = () => {
+    if (draft === null) return;
+    const parsed = draft === '' ? undefined : parseSignalCable(draft);
+    if (parsed === null) {
+      setFormatError(true);
+      return;
+    }
+    onChange(parsed);
+    setDraft(null);
+    setFormatError(false);
+  };
+  return (
+    <>
+      <input aria-label={`${name} 使用线型`} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
+        data-invalid-signal-cable={formatError || undefined}
+        className={`w-full min-w-[17rem] rounded border bg-gray-700 px-2 py-1 text-xs ${error ? 'border-red-500 text-red-200' : 'border-gray-600 text-white'}`}
+        title={value || undefined} value={value}
+        onChange={event => { setDraft(event.target.value); setFormatError(false); }}
+        onBlur={commit} onKeyDown={event => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+          if (event.key === 'Escape') {
+            setDraft(null);
+            setFormatError(false);
+          }
+        }} />
+      {error && <p id={errorId} role="alert" className="mt-1 text-red-300">{error}</p>}
+    </>
   );
+}
 
-  const handleExportWithCheck = useCallback(() => {
-    if (hasUnconfiguredDevices) {
-      const names = devices
-        .filter((d) => d.isCustom && (d.wiringNotConfigured || !d.wireType))
-        .map((d) => d.name)
-        .join('、');
-      setImportError(`以下自定义设备未完成接线配置，无法导出：${names}。请先在设备接线配置中完成配置。`);
-      return;
-    }
-    handleExport();
-  }, [hasUnconfiguredDevices, devices]);
+function RelayContactDiagram({ contacts, group, onChange }: {
+  contacts: RelayContacts;
+  group: number;
+  onChange: (contact: keyof RelayContacts, value: string) => void;
+}) {
+  const terminals = [
+    { contact: 'NC', position: 'left-1/4 top-0' },
+    { contact: 'NO', position: 'left-3/4 top-0' },
+    { contact: 'COM', position: 'bottom-0 left-1/2 flex-col-reverse' },
+  ] as const;
+  return (
+    <div role="group" aria-label={`第 ${group} 组触点，未励磁时 COM 接通 NC，NO 断开`}
+      className="relative h-40 w-32 shrink-0 text-gray-200">
+      <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
+        <span className="absolute left-8 top-[42px] h-5 w-4 border-b-2 border-l-2 border-current" />
+        <span className="absolute left-24 top-[42px] h-5 w-0.5 bg-current" />
+        <span className="absolute left-[47px] top-[60px] h-0.5 w-[39px] origin-left rotate-[65deg] bg-current" />
+        <span className="absolute left-16 top-[95px] h-[23px] w-0.5 bg-current" />
+      </div>
+      {terminals.map(({ contact, position }) => (
+        <div key={contact} className={`absolute ${position} flex -translate-x-1/2 flex-col items-center gap-0.5 font-mono text-xs`}>
+          <span className="text-gray-400">{contact}</span>
+          <input aria-label={`第 ${group} 组 ${contact} 编号`} value={contacts[contact]}
+            className={`${inputClass} h-6 w-11 px-1 py-0 text-center`}
+            onChange={event => onChange(contact, event.target.value)} />
+        </div>
+      ))}
+    </div>
+  );
+}
 
-  const handleImportWithCheck = useCallback(() => {
-    if (hasUnconfiguredDevices) {
-      const names = devices
-        .filter((d) => d.isCustom && (d.wiringNotConfigured || !d.wireType))
-        .map((d) => d.name)
-        .join('、');
-      setImportError(`以下自定义设备未完成接线配置，无法导入：${names}。请先在设备接线配置中完成配置。`);
-      return;
+export const WiringDeviceConfigPanel: React.FC<{
+  importedTypes: string[];
+  onSettingsChange: (settings: WiringSettings) => void;
+}> = ({ importedTypes, onSettingsChange }) => {
+  const storeDevices = useConfigStore(state => state.deviceTypes);
+  const [settings, setSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      return saved ? readSettings(saved) : emptySettings();
+    } catch {
+      return emptySettings();
     }
-    fileInputRef.current?.click();
-  }, [hasUnconfiguredDevices, devices]);
+  });
+  const [globalDraft, setGlobalDraft] = useState(String(settings.section));
+  const [newName, setNewName] = useState('');
+  const [selected, setSelected] = useState<string | null>(null);
+  const [deviceDraft, setDeviceDraft] = useState('');
+  const [error, setError] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
+  const doDialog = useRef<HTMLDialogElement>(null);
 
-  // ---------- 操作：添加自定义设备 ----------
-  const handleAddDevice = () => {
-    const name = newDeviceName.trim();
-    if (!name) return;
-    // 避免重名
-    if (devices.some((d) => d.name === name)) {
-      setImportError(`设备类型 "${name}" 已存在`);
-      return;
+  useEffect(() => {
+    onSettingsChange(settings);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      setError('无法保存到本地，请导出接线配置。');
     }
-    const newDevice: WiringDevice = {
-      id: generateId(),
-      name,
-      description: '',
-      wireType: '2芯线',
-      hasCommonTerminal: false,
-      currentPreset: '',
-      isCustom: true,
-    };
-    setDevices((prev) => [...prev, newDevice]);
-    setNewDeviceName('');
-    setImportError('');
+  }, [settings, onSettingsChange]);
+
+  const deviceTypes = storeDevices.filter(device => normalizeDeviceTypeName(device.name) !== 'panel');
+  const resolveType = (name: string) => (resolveSignalDeviceAlias(name) === name
+    ? storeDevices.find(device => device.name === name) : undefined)
+    ?? findMatchingDeviceType(storeDevices, name);
+  const devices = new Map<string, string>();
+  for (const name of [...deviceTypes.map(device => device.name), ...settings.customNames, ...importedTypes]) {
+    const canonicalName = resolveType(name)?.name ?? name.trim();
+    const key = normalizeDeviceTypeName(canonicalName);
+    if (key && key !== 'panel' && !devices.has(key)) devices.set(key, canonicalName);
+  }
+  const optionsKey = (name: string, options: WiringSettings['options']) =>
+    hasOwn(options, name) ? name : Object.keys(options).find(key =>
+      normalizeDeviceTypeName(resolveType(key)?.name ?? key) === normalizeDeviceTypeName(name),
+    ) ?? name;
+  const getOptions = (name: string) => {
+    const key = optionsKey(name, settings.options);
+    return (hasOwn(settings.options, key) ? settings.options[key] : undefined)
+      ?? defaultSignalCableOptions(name, settings.section);
+  };
+  const selectedName = selected ? devices.get(normalizeDeviceTypeName(resolveType(selected)?.name ?? selected)) : undefined;
+  const selectedDevice = deviceTypes.find(device => device.name === selectedName);
+  const selectedOptions = selectedName ? getOptions(selectedName) : undefined;
+  const selectedSizing = selectedDevice && selectedOptions ? calculateSignalCable(selectedDevice, selectedOptions) : undefined;
+  const { doConnection } = settings;
+  const activeContacts = doConnection.groups.slice(0, doConnection.groupCount)
+    .flatMap(group => CONTACTS.map(contact => group[contact].trim()));
+  const filledContacts = activeContacts.filter(Boolean);
+  const relayError = filledContacts.length < activeContacts.length ? '请填写启用触点组的 COM、NO 和 NC 编号。'
+    : new Set(filledContacts.map(value => value.toUpperCase())).size < filledContacts.length ? '同一底座的触点编号不能重复。' : '';
+
+  const updateDoConnection = (changes: Partial<DoConnectionSettings>) => {
+    setSettings(previous => ({ ...previous, doConnection: { ...previous.doConnection, ...changes } }));
   };
 
-  // ---------- 操作：删除自定义设备 ----------
-  const handleDelete = (id: string) => {
-    setDevices((prev) => prev.filter((d) => d.id !== id));
+  const updateRelayContact = (index: number, contact: (typeof CONTACTS)[number], value: string) => {
+    setSettings(previous => {
+      const groups: DoConnectionSettings['groups'] = [...previous.doConnection.groups];
+      groups[index] = { ...groups[index], [contact]: value.trim() };
+      return { ...previous, doConnection: { ...previous.doConnection, groups } };
+    });
   };
 
-  // ---------- 操作：重置 ----------
-  const handleReset = () => {
-    setDevices(initDevices());
-    setImportError('');
+  const updateOptions = (name: string, changes: Partial<SignalCableOptions>) => {
+    setSettings(previous => {
+      const key = optionsKey(name, previous.options);
+      return {
+        ...previous,
+        options: {
+          ...previous.options,
+          [key]: {
+            ...defaultSignalCableOptions(name, previous.section),
+            ...(hasOwn(previous.options, key) ? previous.options[key] : undefined),
+            ...changes,
+          },
+        },
+      };
+    });
   };
 
-  // ---------- 操作：导出 ----------
+  const applySection = () => {
+    const section = Number(globalDraft);
+    if (!validSection(section)) {
+      setError('请输入大于 0 的全局线径。');
+      return;
+    }
+    setSettings(previous => ({
+      ...previous,
+      section,
+      options: replaceSignalSection(previous.options, previous.section, section),
+    }));
+    setGlobalDraft(String(section));
+    setError('');
+  };
+
+  const handleImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const imported = readSettings(await file.text());
+      setSettings(imported);
+      setGlobalDraft(String(imported.section));
+      setSelected(null);
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '无法读取接线配置');
+    }
+  };
+
   const handleExport = () => {
-    const data = JSON.stringify(devices, null, 2);
-    const blob = new Blob([data], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `wiring-config-${new Date().toISOString().split('T')[0]}.json`;
-    a.click();
+    const url = URL.createObjectURL(new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `wiring-config-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
     URL.revokeObjectURL(url);
   };
 
-  // ---------- 操作：导入 ----------
-  const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const imported = JSON.parse(event.target?.result as string);
-        if (Array.isArray(imported)) {
-          setDevices(imported);
-          setImportError('');
-        } else {
-          setImportError('配置文件格式不正确');
-        }
-      } catch {
-        setImportError('无法解析配置文件');
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-  };
-
-  // ---------- 操作：打开详细配置弹窗 ----------
-  const openDetail = (device: WiringDevice) => {
-    setSelectedDevice(device);
-    setModalOpen(true);
-  };
-
-  const closeModal = () => {
-    setModalOpen(false);
-    setSelectedDevice(null);
+  const handleAdd = () => {
+    const name = newName.trim();
+    if (!name) return;
+    if (resolveType(name) || devices.has(normalizeDeviceTypeName(name)) || normalizeDeviceTypeName(name) === 'panel') {
+      setError(`设备类型「${name}」已存在。`);
+      return;
+    }
+    setSettings(previous => ({ ...previous, customNames: [...previous.customNames, name] }));
+    setNewName('');
+    setError('');
   };
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4">
-      {/* ===== 头部 ===== */}
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="text-white font-bold text-base flex items-center gap-2">
-          <span className="text-orange-500">&#9679;</span>
-          设备接线配置
-        </h3>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={handleExportWithCheck}
-            className="flex items-center gap-1 px-2 py-0.5 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded text-xs transition-colors"
-            title="导出配置"
-          >
-            <Download className="w-3 h-3" />
-            导出
-          </button>
-          <button
-            onClick={handleImportWithCheck}
-            className="flex items-center gap-1 px-2 py-0.5 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded text-xs transition-colors"
-            title="导入配置"
-          >
-            <Upload className="w-3 h-3" />
-            导入
-          </button>
-          <button
-            onClick={handleReset}
-            className="flex items-center gap-1 px-2 py-0.5 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded text-xs transition-colors"
-            title="重置为预设配置"
-          >
-            <RotateCcw className="w-3 h-3" />
-            重置
-          </button>
+    <section className="space-y-3 rounded-lg bg-gray-800 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-bold text-white">设备接线配置</h3>
+        <div className="flex gap-1">
+          <button className={buttonClass} onClick={handleExport}><Download size={13} />导出</button>
+          <button className={buttonClass} onClick={() => fileInput.current?.click()}><Upload size={13} />导入</button>
+          <button className={buttonClass} onClick={() => {
+            setSettings(emptySettings());
+            setGlobalDraft(String(DEFAULT_SIGNAL_SECTION));
+            setSelected(null);
+            setError('');
+          }}><RotateCcw size={13} />重置</button>
         </div>
       </div>
-
-      {/* ===== 导入错误提示 ===== */}
-      {importError && (
-        <div className="mb-2 px-2 py-1 bg-red-900/50 text-red-400 text-xs rounded">
-          {importError}
-        </div>
-      )}
-
-      {/* ===== 隐藏的文件输入 ===== */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".json"
-        onChange={handleImport}
-        className="hidden"
-      />
-
-      {/* ===== 添加自定义设备 ===== */}
-      <div className="mb-2 flex gap-2">
-        <input
-          type="text"
-          value={newDeviceName}
-          onChange={(e) => setNewDeviceName(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && handleAddDevice()}
-          placeholder="输入自定义设备类型名称"
-          className="flex-1 bg-gray-700 text-white px-3 py-1.5 rounded text-sm border border-gray-600 focus:border-orange-500 focus:outline-none"
-        />
-        <button
-          onClick={handleAddDevice}
-          disabled={!newDeviceName.trim()}
-          className="flex items-center gap-1 px-3 py-1.5 bg-orange-500 hover:bg-orange-600 disabled:bg-gray-600 disabled:text-gray-400 text-white rounded text-sm transition-colors"
-        >
-          <Plus className="w-3 h-3" />
-          添加
+      <input type="file" accept=".json" className="hidden" ref={fileInput} onChange={handleImport} />
+      {error && <p role="alert" className="rounded bg-red-900/50 p-2 text-xs text-red-300">{error}</p>}
+      <form className="flex flex-wrap items-center gap-2 text-sm text-gray-300" onSubmit={event => { event.preventDefault(); applySection(); }}>
+        <label htmlFor="global-signal-section">全局线径</label>
+        <input id="global-signal-section" type="number" step="any" min="0.01" value={globalDraft}
+          onChange={event => setGlobalDraft(event.target.value)} className={`${inputClass} w-20`} />
+        <span>mm²</span>
+        <button className={buttonClass}>替换原全局线径</button>
+        <button type="button" className={`${buttonClass} w-52 max-w-full justify-between`}
+          aria-haspopup="dialog" onClick={() => doDialog.current?.showModal()}>
+          <span>DO 接线设置</span>
+          <span className="truncate text-gray-400">
+            {doConnection.mode === 'terminal-strip' ? '外引端子排' : `继电器底座 · ${doConnection.groupCount === 1 ? '单组' : '双组'}`}
+          </span>
+          <Settings size={13} className="shrink-0" />
         </button>
+      </form>
+      <dialog ref={doDialog} aria-labelledby="do-connection-title"
+        className={`${dialogClass} fixed left-1/2 top-1/2 !m-0 -translate-x-1/2 -translate-y-1/2 backdrop:bg-black/50`}>
+        <div className="flex items-center justify-between gap-2">
+          <h4 id="do-connection-title" className="font-bold text-white">全局 DO 接线设置</h4>
+          <button type="button" className={buttonClass} aria-label="关闭 DO 接线设置"
+            onClick={() => doDialog.current?.close()}><X size={16} /></button>
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
+          <label className="inline-flex items-center gap-2">
+            <input type="radio" name="signal-do-connection" checked={doConnection.mode === 'terminal-strip'}
+              onChange={() => updateDoConnection({ mode: 'terminal-strip' })} />
+            外引端子排
+          </label>
+          <label className="inline-flex items-center gap-2">
+            <input type="radio" name="signal-do-connection" checked={doConnection.mode === 'relay-base'}
+              onChange={() => updateDoConnection({ mode: 'relay-base' })} />
+            直接接继电器底座
+          </label>
+        </div>
+        {doConnection.mode === 'terminal-strip' ? (
+          <p className="text-xs text-gray-400">从 IO-List H 列读取端子基号，生成正、负端地址。</p>
+        ) : (
+          <>
+            <div className="flex items-center gap-2">
+              <span id="relay-group-count-label">继电器底座触点组数</span>
+              <select aria-labelledby="relay-group-count-label" className={inputClass} value={doConnection.groupCount} onChange={event =>
+                updateDoConnection({ groupCount: event.target.value === '2' ? 2 : 1 })}>
+                <option value="1">单组</option>
+                <option value="2">双组</option>
+              </select>
+            </div>
+            <p className="text-xs text-gray-400">线圈未励磁 · 点击图中触点编号编辑</p>
+            <div className="overflow-x-auto rounded border border-gray-700 bg-gray-900/40 p-3">
+              <div className="mx-auto w-max">
+                <div className="relative flex items-start gap-2">
+                  <span aria-hidden="true" className="pointer-events-none absolute left-[56px] right-20 top-[81px] border-t border-dashed border-gray-500" />
+                  {doConnection.groups.slice(0, doConnection.groupCount).map((group, index) => (
+                    <RelayContactDiagram key={index} group={index + 1} contacts={group}
+                      onChange={(contact, value) => updateRelayContact(index, contact, value)} />
+                  ))}
+                  <div role="img" aria-label="示例线圈端子，上 8，下 1" className="relative h-40 w-24 shrink-0 text-gray-300">
+                    <span className="absolute left-1/2 top-[18px] -translate-x-1/2 font-mono text-xs">8</span>
+                    <span aria-hidden="true" className="absolute left-1/2 top-9 h-[30px] w-0.5 bg-current" />
+                    <span aria-hidden="true" className="absolute left-4 top-[65px] h-8 w-16 overflow-hidden border-2 border-current">
+                      <span className="absolute left-1 top-0 h-0.5 w-[62px] origin-left rotate-[26deg] bg-current" />
+                    </span>
+                    <span aria-hidden="true" className="absolute left-1/2 top-24 h-[28px] w-0.5 bg-current" />
+                    <span className="absolute bottom-[17px] left-1/2 -translate-x-1/2 font-mono text-xs">1</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            {relayError && <p role="status" className="text-xs text-amber-300">{relayError}</p>}
+            <p className="text-xs text-gray-400">IO-List K 列提供底座地址，M 列 Feature 决定接 NO 或 NC。</p>
+          </>
+        )}
+      </dialog>
+      <div className="flex gap-2">
+        <input value={newName} onChange={event => setNewName(event.target.value)} onKeyDown={event => event.key === 'Enter' && handleAdd()}
+          aria-label="自定义设备类型名称" placeholder="自定义设备类型名称" className={`${inputClass} min-w-0 flex-1`} />
+        <button className={buttonClass} onClick={handleAdd} disabled={!newName.trim()}><Plus size={13} />添加</button>
       </div>
-
-      {/* ===== 表格 ===== */}
-      <div>
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="bg-gray-700 text-gray-300">
-              <th className="px-2 py-1 text-center w-8 align-middle">#</th>
-              <th className="px-2 py-1 text-left w-48 align-middle">设备类型</th>
-              <th className="px-2 py-1 text-left align-middle">线型</th>
-              <th className="px-2 py-1 text-center w-20 align-middle">公共端</th>
-              <th className="px-2 py-1 text-center w-20 align-middle">预设配置</th>
-              <th className="px-2 py-1 text-center w-14 align-middle">操作</th>
-            </tr>
+      <div className="overflow-x-auto">
+        <table className="w-full text-center text-xs text-gray-300">
+          <thead className="bg-gray-700">
+            <tr>{['设备类型', '使用线型', '最小需求芯数', 'DI 公共端', 'DO 公共端', '预设配置', '操作'].map(title =>
+              <th key={title} className={`whitespace-nowrap px-2 py-1.5 ${title === '使用线型' ? 'w-full' : ''}`}>{title}</th>)}</tr>
           </thead>
-          <tbody className="align-middle">
-            {devices.map((device, index) => (
-              <tr
-                key={device.id}
-                className={`border-b border-gray-700 ${
-                  device.wiringNotConfigured ? 'bg-red-900/10' : device.isCustom ? 'bg-gray-750' : 'bg-gray-800'
-                } hover:bg-gray-700`}
-              >
-                {/* 序号 */}
-                <td className="px-2 py-1 text-center text-gray-400 align-middle">{index + 1}</td>
-
-                {/* 设备类型 */}
-                <td className="px-2 py-1 align-middle">
-                  <span
-                    className={`font-medium text-xs cursor-default ${device.wiringNotConfigured ? 'text-red-400' : 'text-white'}`}
-                    title={device.description || undefined}
-                  >
-                    {device.name}
-                  </span>
-                  {device.isCustom && !device.wiringNotConfigured && (
-                    <span className="text-orange-400 text-xs ml-1">(自定义)</span>
-                  )}
-                  {device.wiringNotConfigured && (
-                    <span className="text-red-500 text-xs ml-1 bg-red-900/30 px-1 rounded">未配置</span>
-                  )}
+          <tbody>
+            {[...devices.values()].map(name => {
+              const device = deviceTypes.find(item => item.name === name);
+              const options = getOptions(name);
+              const sizing = device && calculateSignalCable(device, options);
+              const preset = device?.onlyPT ? '仅 PT' : device?.selectedPresetName
+                ?? device?.presetConfigs.find(item => item.configType === device.currentConfigType
+                  || (item.diPoints === device.diPoints && item.doPoints === device.doPoints
+                    && item.aiPoints === device.aiPoints && item.aoPoints === device.aoPoints))?.name;
+              return <tr key={name} className="border-b border-gray-700">
+                <th scope="row" className="px-2 py-1 font-medium text-white" title={device?.description}>
+                  <span className={device?.isCustom ? 'text-orange-400' : undefined}>{name}</span>
+                </th>
+                <td className="px-2 py-1 text-left">
+                  {sizing?.minimum > 0 || options.usedCable ? (
+                    <UsedCableInput name={name} cable={options.usedCable} suggested={sizing?.wireType ?? ''}
+                      capacityError={sizing?.cableError ?? ''} onChange={usedCable => updateOptions(name, { usedCable })} />
+                  ) : !device ? '待配置设备类型' : device.isCustom ? '待配置点位' : '无需信号线'}
                 </td>
-
-                {/* 线型 */}
-                <td className="px-2 py-1 text-gray-300 text-xs align-middle">{device.wireType}</td>
-
-                {/* 公共端 */}
-                <td className="px-2 py-1 text-center align-middle">
-                  {device.hasCommonTerminal ? (
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs bg-green-500/10 text-green-400 border border-green-500/30">
-                      是
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs bg-gray-700 text-gray-500 border border-gray-600">
-                      否
-                    </span>
-                  )}
+                <td className={`px-2 py-1 tabular-nums ${sizing?.cableError ? 'text-red-300' : ''}`}>
+                  {sizing && (sizing.minimum > 0 || !device?.isCustom) ? sizing.minimum : '—'}
                 </td>
-
-                {/* 预设配置 */}
-                <td className="px-2 py-1 text-center align-middle">
-                  {device.currentPreset ? (
-                    <span className="text-orange-400 text-xs">{device.currentPreset}</span>
-                  ) : (
-                    <span className="text-gray-500 text-xs">-</span>
-                  )}
-                </td>
-
-                {/* 操作 */}
-                <td className="px-2 py-1 text-center align-middle">
-                  <div className="flex justify-center items-center gap-1">
-                    <button
-                      onClick={() => openDetail(device)}
-                      className="p-1 hover:bg-gray-600 text-orange-400 hover:text-white rounded transition-colors"
-                      title="详细配置"
-                    >
-                      <Settings className="w-3.5 h-3.5" />
-                    </button>
-                    {device.isCustom && (
-                      <button
-                        onClick={() => handleDelete(device.id)}
-                        className="p-1 hover:bg-red-600 text-gray-400 hover:text-white rounded transition-colors"
-                        title="删除"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    )}
+                <td className="px-2 py-1">{options.diCommonTerminal ? '启用' : '关闭'}</td>
+                <td className="px-2 py-1">{options.doCommonTerminal ? (name === 'LAU' ? '24V' : '启用') : '关闭'}</td>
+                <td className="px-2 py-1">{preset ?? '—'}</td>
+                <td className="px-2 py-1">
+                  <div className="flex justify-center gap-1">
+                    <button className={buttonClass} aria-label={`配置 ${name}`} onClick={() => {
+                      setSelected(name);
+                      setDeviceDraft(String(options.section));
+                    }}><Settings size={13} /></button>
+                    {!device && settings.customNames.some(item => normalizeDeviceTypeName(item) === normalizeDeviceTypeName(name)) && <button className={buttonClass} aria-label={`删除 ${name}`}
+                      onClick={() => setSettings(previous => ({
+                        ...previous,
+                        options: Object.fromEntries(Object.entries(previous.options).filter(([key]) => normalizeDeviceTypeName(key) !== normalizeDeviceTypeName(name))),
+                        customNames: previous.customNames.filter(item => normalizeDeviceTypeName(item) !== normalizeDeviceTypeName(name)),
+                      }))}><Trash2 size={13} /></button>}
                   </div>
                 </td>
-              </tr>
-            ))}
+              </tr>;
+            })}
           </tbody>
         </table>
       </div>
-
-      {/* ===== 底部说明 ===== */}
-      <div className="mt-2 text-gray-400 text-xs space-y-0.5">
-        <p>&#9679; 预设设备类型不可删除，线型与公共端为只读属性</p>
-        <p>&#9679; 自定义设备类型可删除</p>
-        <p>&#9679; 设备类型配置中新增的自定义设备会自动同步到接线配置，需手动完成接线参数</p>
-        <p>&#9679; 存在未配置接线参数的自定义设备时，禁止导入/导出操作</p>
-        <p>&#9679; 点击重置恢复预设接线配置</p>
-        <p>&#9679; 点击配置按钮查看设备接线详细信息</p>
-      </div>
-
-      {/* ===== 详细配置弹窗 ===== */}
-      {selectedDevice && modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-          onClick={closeModal}
-        >
-          <div
-            className="bg-gray-800 rounded-xl p-6 border border-gray-700 max-w-lg w-full mx-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-white font-bold text-base">
-                {selectedDevice.name} 接线详细配置
-              </h3>
-              <button
-                onClick={closeModal}
-                className="p-1 hover:bg-gray-600 text-gray-400 hover:text-white rounded transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
+      {selectedName && selectedOptions && (
+        <div className="fixed inset-0 z-50 !m-0 flex items-center justify-center bg-black/50" onClick={() => setSelected(null)}>
+          <section role="dialog" aria-modal="true" aria-label={`${selectedName} 接线配置`}
+            className={dialogClass}
+            onClick={event => event.stopPropagation()}>
+            <div className="flex justify-between">
+              <h4 className="font-bold text-white">{selectedName} 接线配置</h4>
+              <button className={buttonClass} aria-label="关闭" onClick={() => setSelected(null)}><X size={16} /></button>
             </div>
-
-            {/* 当前接线信息概览 */}
-            <div className="space-y-3 mb-4">
-              <div className="flex items-center justify-between px-3 py-2 bg-gray-700/50 rounded">
-                <span className="text-gray-400 text-sm">线型</span>
-                <span className="text-gray-200 text-sm">{selectedDevice.wireType}</span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-2 bg-gray-700/50 rounded">
-                <span className="text-gray-400 text-sm">公共端</span>
-                <span className="text-gray-200 text-sm">
-                  {selectedDevice.hasCommonTerminal ? '是' : '否'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-2 bg-gray-700/50 rounded">
-                <span className="text-gray-400 text-sm">预设配置</span>
-                <span className={selectedDevice.currentPreset ? 'text-orange-400 text-sm' : 'text-gray-500 text-sm'}>
-                  {selectedDevice.currentPreset || '无'}
-                </span>
-              </div>
+            <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
+              event.preventDefault();
+              const section = Number(deviceDraft);
+              if (validSection(section)) updateOptions(selectedName, {
+                section,
+                usedCable: selectedOptions.usedCable?.map(cable =>
+                  cable.section === selectedOptions.section ? { ...cable, section } : cable),
+              });
+            }}>
+              <label htmlFor="device-signal-section">设备线径</label>
+              <input id="device-signal-section" type="number" step="any" min="0.01" required value={deviceDraft}
+                onChange={event => setDeviceDraft(event.target.value)} className={`${inputClass} w-20`} />
+              <span>mm²</span><button className={buttonClass}>应用</button>
+              <span className="text-xs text-gray-400">当前 {selectedOptions.section} mm²</span>
+            </form>
+            <label className="flex w-fit items-center gap-2">
+              <input type="checkbox" disabled={selectedName === 'EMO'} checked={selectedName !== 'EMO' && selectedOptions.diCommonTerminal}
+                onChange={event => updateOptions(selectedName, { diCommonTerminal: event.target.checked })} />
+              DI 使用公共端
+            </label>
+            <label className="flex w-fit items-center gap-2">
+              <input type="checkbox" disabled={selectedName === 'EMO'} checked={selectedName !== 'EMO' && selectedOptions.doCommonTerminal}
+                onChange={event => updateOptions(selectedName, { doCommonTerminal: event.target.checked })} />
+              {selectedName === 'LAU' ? 'DO 共用一根 24V 公共线' : 'DO 使用公共端'}
+            </label>
+            <div className="flex items-center gap-2">
+              <span id="signal-cable-layout-label">电缆方案</span>
+              <select aria-labelledby="signal-cable-layout-label" className={inputClass} value={selectedOptions.layout} onChange={event =>
+                updateOptions(selectedName, { layout: event.target.value as SignalCableOptions['layout'] })}>
+                <option value="auto">按设备类型</option>
+                <option value="single">单根</option>
+                <option value="split">数字量与模拟量分缆</option>
+              </select>
             </div>
-
-            <p className="text-gray-400 text-sm">
-              详细接线配置功能待后续完善，敬请期待。
-            </p>
-
-            <div className="mt-4 flex justify-end">
-              <button
-                onClick={closeModal}
-                className="px-4 py-1.5 bg-gray-600 hover:bg-gray-500 text-white rounded text-sm transition-colors"
-              >
-                关闭
-              </button>
-            </div>
-          </div>
+            {selectedName === 'DET' && (
+              <div className="space-y-2">
+                <label className="flex w-fit items-center gap-2">
+                  <input type="checkbox" checked={selectedOptions.useDetectorPanel ?? false}
+                    onChange={event => updateOptions(selectedName, { useDetectorPanel: event.target.checked })} />
+                  使用侦测器面板详细表
+                </label>
+                <label className="flex w-fit items-center gap-2">
+                  <input type="checkbox" checked={selectedOptions.separateCrackerPower ?? false}
+                    onChange={event => updateOptions(selectedName, { separateCrackerPower: event.target.checked })} />
+                  热裂解单独供电
+                </label>
+                {selectedOptions.useDetectorPanel &&
+                  <p className="text-xs text-gray-400">请在信号拉线表页面导入侦测器面板详细表。</p>}
+                {selectedOptions.separateCrackerPower && !selectedOptions.useDetectorPanel &&
+                  <p className="text-xs text-gray-400">面板表可选。也可在 IO-List 的 Remark 列填写「带裂解器」。</p>}
+              </div>
+            )}
+            {selectedSizing?.analogInputs.map(({ suffix, mode }, index) => (
+              mode === 'signal' || selectedSizing.vmpOnlyPT ? (
+                <p key={`${suffix}-${index}`}>AI {suffix}
+                  {selectedSizing.vmpOnlyPT ? ' 固定使用三芯屏蔽线（24V / + / −）' : ' 固定使用两芯屏蔽线（+ / −）'}
+                  {selectedName === 'SEI' && '，设备由 X10 / X11 独立供电'}
+                </p>
+              ) : <label key={`${suffix}-${index}`} className="flex w-fit items-center gap-2">
+                <input type="checkbox" checked={mode === 'loop'} onChange={event => updateOptions(selectedName, {
+                  analog: { ...selectedOptions.analog, [suffix]: event.target.checked ? 'loop' : 'powered' },
+                })} />
+                AI {suffix} 两线制变送器（24V / +）
+              </label>
+            ))}
+            <p>{selectedSizing?.wireType ? `按当前配置计算：${selectedSizing.wireType}`
+              : !selectedDevice || selectedDevice.isCustom ? '请在 IO 详情表的设备类型配置中补充实际点位。' : '无需信号线。'}</p>
+            {selectedSizing?.cableError && <p role="status" className="text-red-300">{selectedSizing.cableError}</p>}
+            {selectedDevice?.presetConfigs.map(preset => {
+              const presetDevice = PRESET_DEVICE_TYPES.find(device => device.name === selectedDevice.name);
+              const sizing = calculateSignalCable(applySignalPreset(presetDevice ?? selectedDevice, preset), selectedOptions);
+              return <div key={preset.name} className="flex flex-wrap justify-between gap-2 border-t border-gray-700 pt-2">
+                <span>{preset.name}（默认点位）</span><span>{sizing.wireType || '无需信号线'} · {sizing.minimum} 芯</span>
+              </div>;
+            })}
+          </section>
         </div>
       )}
-    </div>
+    </section>
   );
 };

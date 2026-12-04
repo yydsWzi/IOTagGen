@@ -5,7 +5,7 @@
  * 支持类 Excel 的复制粘贴批量编辑，以及逐行删除。
  */
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
 import { X, Trash2, Table2 } from 'lucide-react';
 import { HotTable } from '@handsontable/react';
 import { registerAllModules } from 'handsontable/registry';
@@ -21,7 +21,8 @@ interface CustomDevicePointsModalProps {
   aiPoints: number;
   aoPoints: number;
   existingCustomPoints?: CustomDevicePoint[];
-  onSave: (points: CustomDevicePoint[]) => void;
+  onSave?: (points: CustomDevicePoint[]) => void;
+  readOnlyTitle?: string;
   onCancel: () => void;
 }
 
@@ -53,7 +54,10 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
   existingCustomPoints,
   onSave,
   onCancel,
+  readOnlyTitle,
 }) => {
+  const titleId = useId();
+  const readOnly = readOnlyTitle !== undefined;
   const [pointEntries, setPointEntries] = useState<PointEntry[]>([]);
   const [isExcelMode, setIsExcelMode] = useState(false);
   const [excelData, setExcelData] = useState<(string | null)[][]>([]);
@@ -64,7 +68,10 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
     if (!isOpen) return;
 
     const totalCount = diPoints + doPoints + aiPoints + aoPoints;
-    if (totalCount === 0) return;
+    if (totalCount === 0) {
+      setPointEntries([]);
+      return;
+    }
 
     const counts: Record<IOType, number> = {
       DI: diPoints,
@@ -241,11 +248,11 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
       ioType: entry.ioType,
       isNC: entry.ioType === 'DO' ? entry.isNC : undefined,
     }));
-    onSave(points);
+    onSave?.(points);
   };
 
   if (!isOpen) return null;
-  if (totalPoints === 0) return null;
+  if (!readOnly && totalPoints === 0) return null;
 
   // 按 IO 类型分组显示
   const typeGroups = [
@@ -256,13 +263,17 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
   ].filter(g => g.entries.length > 0);
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-gray-800 rounded-lg p-5 w-[620px] max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center px-4 z-50">
+      <div role="dialog" aria-modal="true" aria-labelledby={titleId}
+        onKeyDown={event => {
+          if (readOnly && event.key === 'Escape') onCancel();
+        }}
+        className="bg-gray-800 rounded-lg p-5 w-full max-w-[620px] max-h-[90vh] overflow-y-auto">
         {/* 标题栏 */}
         <div className="flex justify-between items-center mb-4">
-          <h2 className="text-lg font-semibold text-white">自定义点位配置</h2>
+          <h2 id={titleId} className="text-lg font-semibold text-white">{readOnlyTitle ?? '自定义点位配置'}</h2>
           <div className="flex items-center gap-2">
-            <button
+            {!readOnly && <button
               onClick={() => setIsExcelMode(prev => !prev)}
               className={`flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium transition-colors ${
                 isExcelMode
@@ -273,8 +284,8 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
             >
               <Table2 className="w-3.5 h-3.5" />
               {isExcelMode ? '退出 Excel 模式' : 'Excel 模式'}
-            </button>
-            <button onClick={onCancel} className="text-gray-400 hover:text-white">
+            </button>}
+            <button type="button" autoFocus={readOnly} aria-label="关闭" onClick={onCancel} className="text-gray-400 hover:text-white">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -312,7 +323,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
         </div>
 
         {/* 提示信息 */}
-        <div className="mb-3 px-3 py-1.5 bg-gray-700 rounded text-xs text-gray-400">
+        {!readOnly && <div className="mb-3 px-3 py-1.5 bg-gray-700 rounded text-xs text-gray-400">
           {isExcelMode ? (
             <p>Excel 模式：可直接从 Excel 复制五列数据（序号、类型、点位名称、点位注释、NC）后粘贴到下方表格，点击「应用」写入。</p>
           ) : (
@@ -321,9 +332,11 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
               <p>导出时将自动添加设备名称和下划线前缀（如：设备名_点位名称），此处只需填写点位本身的名称，不带下划线。</p>
             </>
           )}
-        </div>
+        </div>}
 
-        {isExcelMode ? (
+        {readOnly && totalPoints === 0 ? (
+          <p className="text-sm text-gray-400">当前配置没有此类型的点位。</p>
+        ) : isExcelMode && !readOnly ? (
           <div className="mb-3">
             <HotTable
               ref={hotTableRef}
@@ -380,8 +393,8 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
             <div className="grid gap-2 mb-2 px-1" style={{ gridTemplateColumns: '44px 32px 1fr 1fr 40px 32px' }}>
               <span className="text-xs text-gray-500">类型</span>
               <span className="text-xs text-gray-500 text-center">序号</span>
-              <span className="text-xs text-gray-500">点位名称 *</span>
-              <span className="text-xs text-gray-500">点位注释 *</span>
+              <span className="text-xs text-gray-500">点位名称{readOnly ? '' : ' *'}</span>
+              <span className="text-xs text-gray-500">点位注释{readOnly ? '' : ' *'}</span>
               <span className="text-xs text-gray-500 text-center">NC</span>
               <span className="text-xs text-gray-500 text-center"></span>
             </div>
@@ -421,7 +434,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
                   </div>
 
                   {/* 点位名称输入 */}
-                  <input
+                  {readOnly ? <span className="min-w-0 break-words px-2 text-xs text-white">{entry.tagName || '—'}</span> : <input
                     type="text"
                     value={entry.tagName}
                     onChange={(e) => updateField(entry.id, 'tagName', e.target.value)}
@@ -432,10 +445,10 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
                         : 'border-gray-600 focus:border-orange-500'
                     }`}
                     placeholder="点位名称"
-                  />
+                  />}
 
                   {/* 点位注释输入 */}
-                  <input
+                  {readOnly ? <span className="min-w-0 whitespace-pre-wrap break-words px-2 text-xs text-gray-200">{entry.comment || '—'}</span> : <input
                     type="text"
                     value={entry.comment}
                     onChange={(e) => updateField(entry.id, 'comment', e.target.value)}
@@ -446,11 +459,13 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
                         : 'border-gray-600 focus:border-orange-500'
                     }`}
                     placeholder="点位注释"
-                  />
+                  />}
 
                   {/* NC触点勾选（仅DO点位） */}
                   <div className="flex items-center justify-center">
-                    {entry.ioType === 'DO' ? (
+                    {readOnly ? (
+                      <span className="text-xs text-gray-400">{entry.ioType === 'DO' ? (entry.isNC ? '是' : '否') : '—'}</span>
+                    ) : entry.ioType === 'DO' ? (
                       <input
                         type="checkbox"
                         checked={entry.isNC}
@@ -464,7 +479,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
                   </div>
 
                   {/* 删除按钮 */}
-                  <div className="flex items-center justify-center">
+                  {!readOnly && <div className="flex items-center justify-center">
                     <button
                       onClick={() => removeEntry(entry.id)}
                       className="p-1 text-gray-500 hover:text-red-400 hover:bg-gray-700 rounded transition-colors"
@@ -472,7 +487,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  </div>
+                  </div>}
                 </div>
               );
             })}
@@ -487,9 +502,9 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
             onClick={onCancel}
             className="px-4 py-2 bg-gray-600 text-gray-300 rounded hover:bg-gray-500"
           >
-            取消
+            {readOnly ? '关闭' : '取消'}
           </button>
-          {isExcelMode ? (
+          {!readOnly && (isExcelMode ? (
             <button
               onClick={applyExcelData}
               className="px-4 py-2 bg-orange-500 text-white rounded hover:bg-orange-600"
@@ -508,7 +523,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
             >
               保存
             </button>
-          )}
+          ))}
         </div>
       </div>
     </div>

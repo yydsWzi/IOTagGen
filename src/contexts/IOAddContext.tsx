@@ -72,6 +72,7 @@ export const IOAddProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       pointUsage: result.pointUsage,
       allCabinetNames: result.allCabinetNames,
       parsedConfig: result.parsedConfig,
+      importedDevices: [],
       preview: null,
       moduleGenerated: false,
     }));

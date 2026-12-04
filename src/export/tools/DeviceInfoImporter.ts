@@ -13,12 +13,13 @@ import type {
   ValveCountRemark,
 } from '../../types/import';
 import { REQUIRED_IMPORT_HEADERS, getDevicePriority } from '../../types/import';
-import { PRESET_DEVICE_TYPES } from '../../types';
+import { PRESET_DEVICE_TYPES, resolveSignalDeviceAlias } from '../../types';
 import type { OccupiedRowMap } from './IOSheetParser';
 import { isCommunicationModule } from '../../types';
 import { generateDevicePoints, GeneratedPoint, CustomDevicePoint, getCommentLabel } from './TagNameGenerator';
+import { applyDevicePreset, resolveDevicePresetRemark } from './DevicePresetRemark';
 
-const normalizeDeviceTypeName = (name: string): string => {
+export const normalizeDeviceTypeName = (name: string): string => {
   return name.trim().toLowerCase().replace(/\s+/g, '');
 };
 
@@ -79,10 +80,15 @@ const matchCabinetName = (configName: string, importName: string): boolean => {
   return normalizeCabinetName(configName) === normalizeCabinetName(importName);
 };
 
-const findMatchingDeviceType = (
+export const findMatchingDeviceType = (
   deviceTypes: DeviceTypeConfig[],
   importDeviceType: string
 ): DeviceTypeConfig | undefined => {
+  const canonical = resolveSignalDeviceAlias(importDeviceType);
+  if (canonical !== importDeviceType) {
+    const preset = deviceTypes.find(dt => !dt.isCustom && matchDeviceType(dt.name, canonical));
+    if (preset) return preset;
+  }
   // EMO_NC / EMO_NO 回退到 EMO 配置
   const fallbackType = importDeviceType.startsWith('EMO_') ? 'EMO' : importDeviceType;
   return deviceTypes.find((dt) => {
@@ -90,6 +96,11 @@ const findMatchingDeviceType = (
     return dt.aliases.some((alias) => matchDeviceType(alias, fallbackType));
   });
 };
+
+export function getImportedDeviceConfig(device: ImportedDevice, baseConfig: DeviceTypeConfig): DeviceTypeConfig {
+  const preset = baseConfig.presetConfigs.find(item => item.name === device.presetName);
+  return device.customConfig ?? (preset ? applyDevicePreset(baseConfig, preset) : baseConfig);
+}
 
 const findMatchingCabinet = (
   cabinets: PLCConfig['cabinets'],
@@ -234,8 +245,9 @@ export class DeviceInfoImporter {
       const deviceType = findMatchingDeviceType(this.deviceTypes, device.deviceType);
       if (!deviceType) return false;
 
-      const baseInput = deviceType.inputValves ?? 0;
-      const baseOutput = deviceType.outputValves ?? 0;
+      const config = getImportedDeviceConfig(device, deviceType);
+      const baseInput = config.inputValves ?? 0;
+      const baseOutput = config.outputValves ?? 0;
       return valveRemark.inputValves > baseInput || valveRemark.outputValves > baseOutput;
     });
   }
@@ -245,7 +257,7 @@ export class DeviceInfoImporter {
    * 不包含 LAU 测试按钮与 VMB 扩充口气动阀的额外点位，由调用方按需追加。
    */
   private getBaseDevicePoints(device: ImportedDevice, deviceType: DeviceTypeConfig): GeneratedPoint[] {
-    const effectiveConfig = device.customConfig || deviceType;
+    const effectiveConfig = getImportedDeviceConfig(device, deviceType);
     // EMO_NC/EMO_NO 为拆分后的虚拟设备，需要覆盖配置名以生成单个点位
     const resolvedConfig = !device.customConfig && device.deviceType.startsWith('EMO_')
       ? { ...effectiveConfig, name: device.deviceType as 'EMO_NC' | 'EMO_NO' }
@@ -433,7 +445,8 @@ export class DeviceInfoImporter {
       errors.push({ type: 'empty', rowNumber, fieldName: '所属盘柜' });
     }
 
-    if (!findMatchingDeviceType(this.deviceTypes, deviceType)) {
+    const deviceTypeConfig = findMatchingDeviceType(this.deviceTypes, deviceType);
+    if (!deviceTypeConfig) {
       errors.push({ type: 'unknown_device_type', rowNumber, deviceTypeName: deviceType });
       unknownDeviceTypes.add(deviceType);
     }
@@ -457,6 +470,14 @@ export class DeviceInfoImporter {
       errors.push({ type: 'invalid_valve_count', rowNumber, deviceTypeName: deviceType, remark });
     }
 
+    let presetName: string | undefined;
+    if (deviceTypeConfig && !isNonIODevice(remark)) {
+      try {
+        presetName = resolveDevicePresetRemark(deviceTypeConfig, [remark], this.deviceTypes)?.name;
+      } catch (error) {
+        errors.push({ type: 'invalid_preset_remark', rowNumber, message: String((error as Error).message) });
+      }
+    }
     if (errors.some((e) => e.rowNumber === rowNumber)) {
       return null;
     }
@@ -470,17 +491,18 @@ export class DeviceInfoImporter {
       location,
       cabinetName,
       remark,
+      presetName,
     };
 
     // 阀门数量备注：小于等于配置时直接生成裁剪后的临时配置，避免弹窗
     if (hasValveCountRemark(remark) && isValveDeviceType(deviceType)) {
-      const deviceTypeConfig = findMatchingDeviceType(this.deviceTypes, deviceType);
       if (deviceTypeConfig) {
+        const config = getImportedDeviceConfig(device, deviceTypeConfig);
         const valveRemark = parseValveCountRemark(remark)!;
         const baseInput = deviceTypeConfig.inputValves ?? 0;
         const baseOutput = deviceTypeConfig.outputValves ?? 0;
         if (valveRemark.inputValves <= baseInput && valveRemark.outputValves <= baseOutput) {
-          const customConfig = this.buildCustomValveConfig(device, deviceTypeConfig);
+          const customConfig = this.buildCustomValveConfig(device, config);
           if (customConfig) {
             device.customConfig = customConfig;
           }
@@ -755,9 +777,9 @@ export class DeviceInfoImporter {
       // 使同一盘柜内的点位分配顺序与设备点位表一致。
       const sourceOrder = new Map<ImportedDevice, number>();
       devices.forEach((device, index) => {
-        if (device.deviceType === 'EMO' && needsEmoSeparation) {
+        if (needsEmoSeparation && normalizeDeviceTypeName(device.deviceType) === 'emo') {
           const emoConfig = findMatchingDeviceType(this.deviceTypes, 'EMO');
-          if (emoConfig && emoConfig.diPoints === 2) {
+          if (emoConfig && getImportedDeviceConfig(device, emoConfig).diPoints === 2) {
             // 双触点 EMO：拆成 NC 设备和 NO 设备
             const ncDevice = {
               ...device,
@@ -941,7 +963,7 @@ export class DeviceInfoImporter {
     return allocations;
   }
 
-  static downloadImportTemplate(): void {
+  static downloadImportTemplate(deviceTypes: readonly DeviceTypeConfig[] = PRESET_DEVICE_TYPES): void {
     // ===== 通用样式定义 =====
     const borderStyle = {
       top: { style: 'thin' as const, color: { rgb: 'FF000000' } },
@@ -1057,7 +1079,7 @@ export class DeviceInfoImporter {
       '设备类型名称或别名，见说明页（必填）',
       '设备安装位置，如"1号厂房"（必填）',
       '须与系统中已配置的盘柜名称完全一致（必填）',
-      '特殊标记："非IO" / "带测试按钮"（仅 LAU） / "带扩充口气动阀"（仅 VMB） / "[X]进[Y]出"（仅 VDB/VDP/VMB）',
+      '设备预设名（如红蜂鸣合并）或预设：名称。可用顿号与其他备注组合，见说明页。',
     ];
 
     const exampleData: string[][] = [
@@ -1065,7 +1087,7 @@ export class DeviceInfoImporter {
       ['SN-002', 'DET-A01', '探测器', 'DET', '2号厂房', 'CS-GMS-TEST-RIO-PANEL-02', ''],
       ['SN-003', 'ALM-001', '报警点位', 'Alarm', '电气间', 'CS-GMS-TEST-PLC-PANEL-01', ''],
       ['SN-004', 'PSG-01', '真空负压表', 'PSG', '泵房', 'CS-GMS-TEST-RIO-PANEL-01', 'PSG为VG别名'],
-      ['SN-005', 'LAU-01', '报警灯', 'LAU', '车间', 'CS-GMS-TEST-PLC-PANEL-01', '带测试按钮'],
+      ['SN-005', 'LAU-01', '报警灯', 'LAU', '车间', 'CS-GMS-TEST-PLC-PANEL-01', '红蜂鸣合并、带测试按钮'],
       ['SN-006', 'LAU-02', '现场指示灯', 'LAU', '车间', 'CS-GMS-TEST-PLC-PANEL-01', '非IO'],
       ['SN-007', 'VMB-01', '气体阀门箱', 'VMB', '1号厂房', 'CS-GMS-TEST-RIO-PANEL-01', '带扩充口气动阀'],
       ['SN-008', 'VDB-B02', '气体阀门箱B型', 'VDB', '1号厂房', 'CS-GMS-TEST-RIO-PANEL-01', '1进4出'],
@@ -1189,7 +1211,7 @@ export class DeviceInfoImporter {
       ['设备类型', '必填', 'VDB / Gas Cabinet / GC', '', '', '支持设备类型名称或别名。具体见下方设备类型参考表。', '', ''],
       ['设备位置', '必填', '1号厂房 / 电气间', '', '', '设备安装位置，会写入 Location 列。', '', ''],
       ['所属盘柜', '必填', 'CS-GMS-TEST-RIO-PANEL-01', '', '', '必须与系统中配置的盘柜名称完全一致（含大小写、连字符、空格）。', '', ''],
-      ['备注', '选填', '非IO / 带测试按钮 / 带扩充口气动阀 / 2进8出', '', '', '特殊标记："非IO"跳过点位分配；LAU 填"带测试按钮"额外生成 1 个 TEST DI 点；VMB 填"带扩充口气动阀"额外生成 1 个 AEXP DO 点（NC）；VDB/VDP/VMB 填"[X]进[Y]出"调整阀门数量，小于配置自动裁剪，大于配置需弹窗补充。', '', ''],
+      ['备注', '选填', '红蜂鸣合并、带测试按钮', '', '', '填写该设备类型的预设名称或「预设：名称」。每台只可选一个。可用顿号组合其他备注。空白使用设备类型当前配置。', '', ''],
     ];
     columnSpecs.forEach((row) => addTableRow(section1, row));
     addEmptyRow();
@@ -1231,9 +1253,9 @@ export class DeviceInfoImporter {
     // 五、设备类型参考表（预设）
     const section5 = startSection('五、设备类型参考表（预设）');
     addTableHeader(section5, ['设备类型 / 别名', 'DI', 'DO', 'AI', 'AO', '说明', '', '']);
-    PRESET_DEVICE_TYPES.forEach((dt) => {
+    deviceTypes.forEach((dt) => {
       const names = dt.aliases.length > 0 ? `${dt.name}\n（别名：${dt.aliases.join(' / ')}）` : dt.name;
-      const desc = (dt.description || '').split('\n')[0];
+      const desc = [(dt.description || '').split('\n')[0], dt.presetConfigs.map(preset => preset.name).join(' / ')].filter(Boolean).join('\n');
       addTableRow(section5, [names, String(dt.diPoints), String(dt.doPoints), String(dt.aiPoints), String(dt.aoPoints), desc, '', '']);
     });
     addEmptyRow();

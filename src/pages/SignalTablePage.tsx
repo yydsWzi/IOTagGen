@@ -3,53 +3,150 @@
  * 左侧设备接线配置，右侧导入 IO 详情表并查看统计
  */
 
-import React, { useState } from 'react';
-import { FileSpreadsheet, Download } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { FileSpreadsheet, Download, Upload } from 'lucide-react';
+import type * as XLSX from 'xlsx-js-style';
 import { WiringDeviceConfigPanel } from '../components/WiringDeviceConfig';
+import type { WiringSettings } from '../components/WiringDeviceConfig';
 import { IODetailImporter } from '../components/IODetailImporter';
-import type { ImportedIODetail } from '../components/IODetailImporter';
+import { useSharedIO } from '../contexts/SharedIOContext';
 import { useConfigStore } from '../store/configStore';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../components/BusyInteractionGuard';
+import { DetailedLogLink } from '../components/tools/Step7DetailedLog';
+import { planSignalCables } from '../export/tools/SignalCablePlan';
+import { buildSignalSample, buildSignalWorkbooks, readSignalSample, writeSignalWorkbook } from '../export/tools/SignalCableWorkbook';
+import { readDetectorPanelTable, type DetectorPanelTable } from '../export/tools/DetectorPanelTable';
+import { createToolLog, downloadFile, isElectron, showSaveDialog, writeFile, type DetectorLogReference } from '../lib/electronExport';
+
+type SignalPlan = ReturnType<typeof planSignalCables>;
+type SignalReport = Pick<SignalPlan, 'issues' | 'warnings' | 'conflicts'>;
 
 export const SignalTablePage: React.FC = () => {
-  const { config } = useConfigStore();
-  const [importedDetails, setImportedDetails] = useState<ImportedIODetail[]>([]);
+  const deviceTypes = useConfigStore(state => state.deviceTypes);
+  const { source } = useSharedIO();
+  const importedDetails = source?.details ?? [];
   const [isGenerating, setIsGenerating] = useState(false);
+  const [settings, setSettings] = useState<WiringSettings | null>(null);
+  const [sample, setSample] = useState<{ name: string; workbook: XLSX.WorkBook } | null>(null);
+  const [detectorPanel, setDetectorPanel] = useState<{ name: string; table: DetectorPanelTable } | null>(null);
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [report, setReport] = useState<SignalReport | null>(null);
+  const [log, setLog] = useState<DetectorLogReference | null>(null);
+  const [logError, setLogError] = useState('');
+  const [result, setResult] = useState('');
+  const sampleInput = useRef<HTMLInputElement>(null);
+  const detectorPanelInput = useRef<HTMLInputElement>(null);
+  const wiringPanel = useRef<HTMLDivElement>(null);
+  const detOptions = Object.entries(settings?.options ?? {}).find(([name]) => name.trim().toUpperCase() === 'DET')?.[1];
+  const showDetectorPanelImport = detOptions?.useDetectorPanel || detOptions?.separateCrackerPower;
 
-  const handleIODetailsImported = (details: ImportedIODetail[]) => {
-    setImportedDetails(details);
-  };
+  useEffect(() => {
+    setSample(null);
+  }, [detOptions?.useDetectorPanel, detOptions?.separateCrackerPower, detectorPanel]);
 
-  const handleGenerateSignalTable = async () => {
-    if (importedDetails.length === 0) {
-      alert('请先导入IO详情表');
-      return;
-    }
+  useEffect(() => {
+    setSkipped(new Set());
+    setSample(null);
+    setReport(null);
+    setLog(null);
+    setLogError('');
+    setResult('');
+  }, [source]);
 
+  const run = async (operation: string, sampleName: string | undefined, task: (recordPlan: (plan: SignalPlan) => void) => Promise<string>) => {
+    if (isGenerating) return;
     setIsGenerating(true);
-    await waitForBusyGuardPaint();
-
+    setLog(null);
+    setLogError('');
+    setReport(null);
+    const timestamp = new Date();
+    let details: SignalReport = { issues: [], warnings: [], conflicts: [] };
+    let passed: number | undefined;
+    let outcome: string;
     try {
-      // TODO: 根据IO详情数据 + 设备接线配置生成信号拉线表Excel
-      console.log('生成信号拉线表，IO详情点数:', importedDetails.length);
-      alert('信号拉线表生成功能开发中...');
+      await waitForBusyGuardPaint();
+      outcome = await task(({ issues, warnings, conflicts, devices }) => {
+        details = { issues, warnings, conflicts };
+        passed = devices.length;
+      });
     } catch (error) {
-      console.error('生成信号拉线表失败:', error);
-      alert('生成信号拉线表失败，请检查日志');
+      outcome = '失败';
+      const message = error instanceof Error ? error.message : String(error);
+      details.issues = [...details.issues, { type: operation, entries: [{ id: '', sources: [], message }] }];
+    }
+    setResult(`${operation} · ${outcome}`);
+    setReport(details);
+    try {
+      const content = [
+        'IOTagGen - 信号拉线表',
+        `执行时间：${timestamp.toLocaleString()}`,
+        `操作：${operation}`,
+        `处理结果：${outcome}`,
+        `IO-List：${source?.file.name ?? '未导入'}`,
+        ...(showDetectorPanelImport ? [`侦测器面板详细表：${detectorPanel?.name ?? '未导入'}`] : []),
+        ...(sampleName ? [`修订样表：${sampleName}`] : []),
+        `导入点位：${importedDetails.length} · 通过的拉线组：${passed ?? '未校验'}`,
+        `异常：${details.issues.reduce((total, group) => total + group.entries.length, 0)} 项 · 跨盘柜：${details.conflicts.length} 台 · 警告：${details.warnings.length} 项`,
+        ...details.issues.flatMap(({ type, entries }) => [
+          '', `[异常] ${type}（${entries.length} 项）`,
+          ...entries.flatMap(({ id, message, sources }) => [id ? `${id}　${message}` : message, ...sources.map(row => `  ${row}`)]),
+        ]),
+        ...details.conflicts.flatMap(({ id, sources }) => ['', `[跨盘柜] ${id}`, ...sources.map(row => `  ${row}`)]),
+        ...details.warnings.map(warning => `[警告] ${warning}`),
+      ].join('\r\n');
+      setLog(await createToolLog('signal-cable', content));
+    } catch (error) {
+      setLogError(error instanceof Error ? error.message : '详细日志写入失败');
     } finally {
       setIsGenerating(false);
     }
   };
 
-  const hasImportData = importedDetails.length > 0;
+  const generate = (final: boolean) => run(final ? '导出信号拉线表' : '导出设备样表', final ? sample?.name : undefined, async recordPlan => {
+    if (!settings || !importedDetails.length) throw new Error('请先导入 IO 详情表。');
+    if (final && !sample) throw new Error('请先导入修订样表。');
+    const invalid = wiringPanel.current?.querySelector('[data-invalid-signal-cable]');
+    if (invalid) throw new Error(`${invalid.getAttribute('aria-label')}格式有误，请修正后再导出。`);
+    const plan = planSignalCables(importedDetails, deviceTypes, settings, skipped, detectorPanel?.table);
+    recordPlan(plan);
+    const { devices, issues, conflicts } = plan;
+    if (issues.length || conflicts.length) return '校验未通过';
+    if (!devices.length) throw new Error('没有可导出的有效设备。');
+    const workbook = final && sample ? buildSignalWorkbooks(devices, sample.workbook, detectorPanel?.table)
+      : buildSignalSample(devices, detectorPanel?.table);
+    const filename = `${final ? '信号拉线表' : '信号拉线样表'}_${new Date().toLocaleDateString('sv-SE')}.xlsx`;
+    if (!isElectron()) {
+      const data = await writeSignalWorkbook(workbook);
+      downloadFile(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
+      return `已发起下载 ${filename}`;
+    }
+    const path = await showSaveDialog({ title: final ? '导出信号拉线表' : '导出信号拉线样表',
+      defaultPath: filename, filters: [{ name: 'Excel 文件', extensions: ['xlsx'] }] });
+    if (!path) return '已取消保存';
+    if (!await writeFile(path, new Uint8Array(await writeSignalWorkbook(workbook)))) {
+      throw new Error('信号拉线工作簿写入失败。');
+    }
+    return `已保存 ${filename}`;
+  });
 
-  // 统计导入数据
-  const uniqueCabinets = [...new Set(importedDetails.map(d => d.cabinetName))];
+  const exportRef = useRef(generate);
+  exportRef.current = generate;
+  const hasSample = sample !== null;
+  useEffect(() => {
+    const handler = () => { void exportRef.current(hasSample); };
+    window.addEventListener('signal-table-export-request', handler);
+    return () => window.removeEventListener('signal-table-export-request', handler);
+  }, [hasSample]);
+
+  const activeDetails = importedDetails.filter(point => !point.cancelled && point.equipmentType.trim().toUpperCase() !== 'PANEL');
+  const hasImportData = importedDetails.length > 0;
+  const uniqueCabinets = [...new Set(activeDetails.map(d => d.cabinetName))];
   const uniqueDevices = [...new Set(importedDetails.map(d => d.equipmentType).filter(Boolean))];
-  const diCount = importedDetails.filter(d => d.ioType === 'DI').length;
-  const doCount = importedDetails.filter(d => d.ioType === 'DO').length;
-  const aiCount = importedDetails.filter(d => d.ioType === 'AI').length;
-  const aoCount = importedDetails.filter(d => d.ioType === 'AO').length;
+  const diCount = activeDetails.filter(d => d.ioType === 'DI').length;
+  const doCount = activeDetails.filter(d => d.ioType === 'DO').length;
+  const aiCount = activeDetails.filter(d => d.ioType === 'AI').length;
+  const aoCount = activeDetails.filter(d => d.ioType === 'AO').length;
+  const button = 'flex items-center justify-center gap-2 rounded bg-gray-700 px-3 py-2 text-white hover:bg-gray-600 disabled:opacity-50';
 
   return (
     <div className="p-4 h-full overflow-auto">
@@ -59,15 +156,15 @@ export const SignalTablePage: React.FC = () => {
         <h2 className="text-white font-bold text-lg">信号拉线表</h2>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         {/* 左侧：设备接线配置 */}
-        <div>
-          <WiringDeviceConfigPanel />
+        <div className="min-w-0" ref={wiringPanel}>
+          <WiringDeviceConfigPanel importedTypes={uniqueDevices} onSettingsChange={setSettings} />
         </div>
 
         {/* 右侧：导入IO详情表 + 生成 */}
-        <div className="space-y-4">
-          <IODetailImporter onIODetailsImported={handleIODetailsImported} />
+        <div className="min-w-0 space-y-4">
+          <IODetailImporter />
 
           <div className="bg-gray-800 rounded-lg p-4">
             <h3 className="text-white font-bold text-lg flex items-center gap-2 mb-4">
@@ -77,14 +174,14 @@ export const SignalTablePage: React.FC = () => {
 
             <div className="space-y-3 text-sm">
               <div className="text-gray-400">
-                <p>导入 IO 详情表后可查看盘柜和点位统计。Excel 导出仍在开发中。</p>
+                <p>导入 IO 表，导出并修订分组样表，再导入样表生成成品。</p>
               </div>
 
               {hasImportData && (
                 <div className="p-3 bg-green-900/30 rounded-lg">
                   <h4 className="text-green-400 font-bold mb-2">已导入IO详情</h4>
                   <p className="text-gray-300 text-sm">
-                    共 {importedDetails.length} 个点位，{uniqueCabinets.length} 个盘柜
+                    共 {activeDetails.length} 个有效点位，{uniqueCabinets.length} 个盘柜
                   </p>
                   <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
                     <div className="flex items-center gap-2">
@@ -124,29 +221,77 @@ export const SignalTablePage: React.FC = () => {
                 </div>
               )}
 
-              <div className="mt-6 p-3 bg-gray-700 rounded">
-                <h4 className="text-white font-bold mb-2">功能说明</h4>
-                <ul className="text-gray-300 space-y-1 list-disc list-inside">
-                  <li>配置设备接线参数（线型、公共端等）</li>
-                  <li>从IO表Excel导入设备IO详情数据</li>
-                </ul>
-              </div>
-
-              <div className="mt-6">
-                <button
-                  onClick={handleGenerateSignalTable}
-                  disabled={!hasImportData || isGenerating}
-                  className="w-full flex items-center justify-center gap-2 py-3 bg-orange-500 hover:bg-orange-600 disabled:bg-gray-600 disabled:text-gray-400 text-white rounded-lg font-bold transition-colors"
-                >
-                  <Download className="w-5 h-5" />
-                  {isGenerating ? '生成中...' : '生成信号拉线表'}
+              <div className="grid gap-2">
+                {showDetectorPanelImport && <>
+                  <button className={button} disabled={isGenerating} onClick={() => detectorPanelInput.current?.click()}>
+                    <Upload size={16} />导入侦测器面板详细表{!detOptions?.useDetectorPanel && '（可选）'}
+                  </button>
+                  <input ref={detectorPanelInput} type="file" accept=".xlsx" className="hidden" onChange={event => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (!file) return;
+                    void run('导入侦测器面板详细表', undefined, async () => {
+                      setDetectorPanel({ name: file.name, table: readDetectorPanelTable(await file.arrayBuffer()) });
+                      return `已载入 ${file.name}`;
+                    });
+                  }} />
+                  {detectorPanel && <p className="break-all text-green-300">已载入 {detectorPanel.name}</p>}
+                </>}
+                <button className={button} disabled={!hasImportData || !settings || isGenerating} onClick={() => void generate(false)}>
+                  <Download size={16} />导出设备样表
                 </button>
-                {!hasImportData && (
-                  <p className="text-gray-500 text-xs mt-2 text-center">
-                    请先导入IO详情表
-                  </p>
-                )}
+                <button className={button} disabled={!hasImportData || isGenerating} onClick={() => sampleInput.current?.click()}>
+                  <Upload size={16} />导入修订样表
+                </button>
+                <input ref={sampleInput} type="file" accept=".xlsx" className="hidden" onChange={event => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  if (!file) return;
+                  setSample(null);
+                  void run('导入修订样表', file.name, async recordPlan => {
+                    if (!settings) throw new Error('接线配置尚未加载。');
+                    const workbook = readSignalSample(await file.arrayBuffer());
+                    const plan = planSignalCables(importedDetails, deviceTypes, settings, skipped, detectorPanel?.table);
+                    recordPlan(plan);
+                    const { devices, issues, conflicts } = plan;
+                    if (issues.length || conflicts.length) return '校验未通过';
+                    buildSignalWorkbooks(devices, workbook, detectorPanel?.table);
+                    setSample({ name: file.name, workbook });
+                    return '样表校验通过';
+                  });
+                }} />
+                {sample && <p className="break-all text-green-300">已载入 {sample.name}</p>}
+                <button className={`${button} bg-orange-600 hover:bg-orange-500`} disabled={!sample || isGenerating}
+                  onClick={() => void generate(true)}>
+                  <Download size={16} />导出信号拉线表
+                </button>
               </div>
+              {report && <>
+                <h4 className="text-xs font-semibold text-gray-400">处理日志</h4>
+                <p className="text-xs text-gray-300" role="status">{result}</p>
+                <DetailedLogLink category="signal-cable" reference={log} saveError={logError} />
+              </>}
+              {report && <div className="max-h-80 space-y-2 overflow-auto text-xs" aria-live="polite">
+                {report.issues.map(({ type, entries }) => <details className="break-words rounded bg-red-900/50 p-2 text-red-200" key={type}>
+                  <summary className="cursor-pointer font-medium">{type} · {entries.length} 项需单独处理</summary>
+                  <ul className="mt-2 space-y-2">
+                    {entries.map(({ id, message, sources }, index) => <li key={index}>
+                      <p>{id && <strong>{id}　</strong>}{message}</p>
+                      {sources.length > 0 && <p className="text-red-200/80">{sources.join('、')}</p>}
+                    </li>)}
+                  </ul>
+                </details>)}
+                {report.conflicts.map(conflict => <div key={conflict.key} className="rounded bg-red-900/50 p-2 text-red-200">
+                  <p>{conflict.id} 跨盘柜，请确认走线。</p>
+                  <ul>{conflict.sources.map(item => <li key={item}>{item}</li>)}</ul>
+                  <button className={`${button} mt-2`} onClick={() => {
+                    setSkipped(previous => new Set([...previous, conflict.key]));
+                    setReport(previous => previous && { ...previous, conflicts: previous.conflicts.filter(item => item.key !== conflict.key) });
+                  }}>跳过此设备</button>
+                </div>)}
+                {skipped.size > 0 && <button className={button} onClick={() => setSkipped(new Set())}>恢复全部跳过设备</button>}
+                {report.warnings.map((warning, index) => <p className="break-words rounded bg-amber-900/50 p-2 text-amber-200" key={index}>{warning}</p>)}
+              </div>}
             </div>
           </div>
         </div>

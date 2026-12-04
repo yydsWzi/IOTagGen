@@ -1,4 +1,5 @@
 import type { DeviceTypeConfig } from './';
+import { resolveSignalDeviceAlias } from './';
 
 export interface ImportedDevice {
   id: string;
@@ -9,6 +10,7 @@ export interface ImportedDevice {
   location: string;
   cabinetName: string;
   remark: string;
+  presetName?: string;
   /**
    * 当设备备注触发临时点位调整（如 [X]进[Y]出 大于配置时弹窗配置）时，
    * 保存该设备独立的 DeviceTypeConfig 副本，后续点位统计与分配优先使用此配置。
@@ -53,7 +55,13 @@ export interface InvalidValveCountError {
   remark: string;
 }
 
-export type ImportValidationError = EmptyFieldError | UnknownDeviceTypeError | UnknownCabinetError | InvalidTestButtonError | InvalidExpansionValveError | InvalidValveCountError;
+export interface InvalidPresetRemarkError {
+  type: 'invalid_preset_remark';
+  rowNumber: number;
+  message: string;
+}
+
+export type ImportValidationError = EmptyFieldError | UnknownDeviceTypeError | UnknownCabinetError | InvalidTestButtonError | InvalidExpansionValveError | InvalidValveCountError | InvalidPresetRemarkError;
 
 /**
  * 阀门数量备注解析结果
@@ -170,10 +178,11 @@ const DEFAULT_PRIORITY = 999;
  *                          如果提供，优先使用动态映射；否则回退到静态默认值
  */
 export function getDevicePriority(deviceType: string, dynamicPriorityMap?: Record<string, number>): number {
-  if (dynamicPriorityMap && dynamicPriorityMap[deviceType] !== undefined) {
-    return dynamicPriorityMap[deviceType];
+  const canonical = resolveSignalDeviceAlias(deviceType);
+  if (dynamicPriorityMap && dynamicPriorityMap[canonical] !== undefined) {
+    return dynamicPriorityMap[canonical];
   }
-  return DEVICE_TYPE_PRIORITY[deviceType] ?? DEFAULT_PRIORITY;
+  return DEVICE_TYPE_PRIORITY[canonical] ?? DEFAULT_PRIORITY;
 }
 
 export const IMPORT_TEMPLATE_HEADERS = [

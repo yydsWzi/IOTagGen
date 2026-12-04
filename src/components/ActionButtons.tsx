@@ -18,6 +18,7 @@ import { Save, Download, RotateCcw, Upload, FileJson } from 'lucide-react';
 import { useConfigStore } from '../store/configStore';
 import { findDuplicateCabinetNames } from '../export/template/WorkbookTemplateContract';
 import { useIOAddContext } from '../contexts/IOAddContext';
+import { useSharedIO } from '../contexts/SharedIOContext';
 import * as XLSX from 'xlsx-js-style';
 import { isElectron, showSaveDialog, writeFile, createConfigBackup, downloadFile } from '../lib/electronExport';
 import { generateWorkbooks, findAllConflictsWithDetails, findInvalidAddressRanges, AddressConflictParams } from '../export';
@@ -27,11 +28,13 @@ const STORAGE_KEY = 'plcConfigs';
 
 interface ActionButtonsProps {
   activeTab: string;
+  onResetPage: () => void;
 }
 
-export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab }) => {
-  const { saveToLocalStorage, resetConfig, configs, projectInfo, deviceTypes, saveConfigAs, loadConfig } = useConfigStore();
+export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab, onResetPage }) => {
+  const { saveToLocalStorage, resetConfig, configs, projectInfo, deviceTypes, loadFromLocalStorage, loadConfig } = useConfigStore();
   const { clearAll } = useIOAddContext();
+  const { clearIO } = useSharedIO();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [exporting, setExporting] = useState(false);
   const [conflictAlertOpen, setConflictAlertOpen] = useState(false);
@@ -88,17 +91,34 @@ export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab }) => {
   const handleReset = () => {
     switch (activeTab) {
       case 'config':
-      case 'config-from-io':
         if (confirm('确定要重置所有模块配置吗？')) {
           resetConfig();
           clearAll();
+          onResetPage();
+        }
+        break;
+      case 'config-from-io':
+        if (confirm('确定要重置所有模块配置，并清除四个页面共享的 IO 表吗？')) {
+          resetConfig();
+          clearAll();
+          clearIO();
+          onResetPage();
+        }
+        break;
+      case 'signal-table':
+      case 'plc-table':
+      case 'hmi-table':
+        if (confirm('确定要清除四个页面共享的 IO 表和依赖它的处理结果吗？')) {
+          clearIO();
+          onResetPage();
         }
         break;
       case 'io-table':
-        alert('IO详情表为实时生成内容，无需重置');
+      case 'point-check':
+        if (confirm('确定要清除当前页面的导入数据和处理结果吗？')) onResetPage();
         break;
-      case 'signal-table':
-        alert('信号拉线表配置无需重置');
+      case 'tools':
+        if (confirm('确定要清除工程师小工具中所有子工具的导入数据、输入和结果吗？')) onResetPage();
         break;
       case 'power-cable':
         // 电力拉线表：通知页面清除已导入的数据
@@ -175,7 +195,8 @@ export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab }) => {
           }
 
           localStorage.setItem(STORAGE_KEY, JSON.stringify({ configs: recalculatedConfigs, projectInfo, deviceTypes: data.deviceTypes }));
-          window.location.reload();
+          loadFromLocalStorage();
+          alert('项目配置导入成功');
         } else {
           loadConfig(data);
           alert('项目配置导入成功');
@@ -209,7 +230,7 @@ export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab }) => {
           await handleExportIODetailExcel();
           break;
         case 'signal-table':
-          alert('信号拉线表导出功能开发中...');
+          window.dispatchEvent(new CustomEvent('signal-table-export-request'));
           break;
         default:
           await handleExportConfigExcel();
@@ -313,7 +334,8 @@ export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab }) => {
   const hasData = configs.some((c: any) => c.cabinets && c.cabinets.some((cab: any) => cab.stations && cab.stations.length > 0));
 
   // 是否显示导出Excel和重置按钮（工程师工具、帮助、意见反馈页面不显示）
-  const showPageActions = !['tools', 'help', 'feedback', 'point-check'].includes(activeTab);
+  const showPageActions = !['tools', 'help', 'feedback', 'point-check', 'plc-table', 'hmi-table'].includes(activeTab);
+  const showReset = !['help', 'feedback'].includes(activeTab);
 
   // 导出Excel按钮文本
   const exportLabel = (() => {
@@ -374,15 +396,16 @@ export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab }) => {
       )}
 
       {showPageActions && (
-        <>
           <button
             onClick={handleExportExcel}
-            disabled={isPowerCablePage ? powerCableExportDisabled : (!hasData || exporting)}
+            disabled={isPowerCablePage ? powerCableExportDisabled : (exporting || (!hasData && activeTab !== 'signal-table'))}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Download className="w-3.5 h-3.5" />
             {exporting ? '导出中...' : exportLabel}
           </button>
+      )}
+      {showReset && (
           <button
             onClick={handleReset}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-600 hover:bg-gray-700 text-white rounded-lg text-sm font-medium transition-colors"
@@ -390,7 +413,6 @@ export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab }) => {
             <RotateCcw className="w-3.5 h-3.5" />
             {resetLabel}
           </button>
-        </>
       )}
 
       {/* 导出前地址冲突弹窗（仅 config 页面） */}

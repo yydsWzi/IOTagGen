@@ -218,14 +218,15 @@ export const PLCTypeSelector = () => {
         </select>
       </div>
 
-      <label className="mt-3 block text-xs text-gray-400">从站通讯协议
-        <select value={getStationProtocol(config)} onChange={(event) => setStationProtocol(event.target.value as StationProtocol)}
+      <div className="mt-3 block text-xs text-gray-400">
+        <span id="station-protocol-label">从站通讯协议</span>
+        <select aria-labelledby="station-protocol-label" value={getStationProtocol(config)} onChange={(event) => setStationProtocol(event.target.value as StationProtocol)}
           className="mt-1 w-full rounded-lg border border-gray-600 bg-gray-700 px-3 py-2 text-sm text-white focus:outline-none focus:border-orange-500">
           {Object.entries(STATION_PROTOCOLS).filter(([, item]) => item.plcType === plcType).map(([protocol, item]) => (
             <option key={protocol} value={protocol}>{item.name}</option>
           ))}
         </select>
-      </label>
+      </div>
 
       <div className="mt-3 pt-3 border-t border-gray-700">
         <div className="flex items-center justify-between text-xs text-gray-400">

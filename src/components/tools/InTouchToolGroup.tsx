@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SessionPanel } from '../SessionPanel';
 import { BellRing, Network, ServerCog, Zap } from 'lucide-react';
 import { InTouchAlarmConditionTool } from './InTouchAlarmConditionTool';
 import { InTouchAlarmGroupTool } from './InTouchAlarmGroupTool';
@@ -62,10 +63,10 @@ export const InTouchToolGroup = () => {
         })}
       </div>
 
-      {activeSubTool === 'alarm-condition' && <InTouchAlarmConditionTool />}
-      {activeSubTool === 'alarm-groups' && <InTouchAlarmGroupTool />}
-      {activeSubTool === 'driver' && <InTouchDriverTool />}
-      {activeSubTool === 'power-list' && <InTouchPowerListTool />}
+      <SessionPanel active={activeSubTool === 'alarm-condition'}><InTouchAlarmConditionTool /></SessionPanel>
+      <SessionPanel active={activeSubTool === 'alarm-groups'}><InTouchAlarmGroupTool /></SessionPanel>
+      <SessionPanel active={activeSubTool === 'driver'}><InTouchDriverTool /></SessionPanel>
+      <SessionPanel active={activeSubTool === 'power-list'}><InTouchPowerListTool /></SessionPanel>
     </div>
   );
 };

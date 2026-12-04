@@ -214,8 +214,9 @@ export const AutoConfigTool: React.FC<{ onBack: () => void }> = ({ onBack }) => 
           )}
           {templateError && <p className="text-xs text-red-300">{templateError}</p>}
           {isSupportedSource && (
-            <label className="block text-xs text-gray-300">从站母版
-              <select value={stationKey} onChange={(event) => {
+            <div className="block text-xs text-gray-300">
+              <span id="auto-config-template-label">从站母版</span>
+              <select aria-labelledby="auto-config-template-label" value={stationKey} onChange={(event) => {
                 setStationKey(event.target.value);
                 setGenerated(null);
                 setError('');
@@ -227,18 +228,19 @@ export const AutoConfigTool: React.FC<{ onBack: () => void }> = ({ onBack }) => 
                   </option>
                 ))}
               </select>
-            </label>
+            </div>
           )}
         </section>
 
         <section className="space-y-3 rounded-lg border border-gray-700 bg-gray-800 p-4">
           <h4 className="text-sm font-medium text-orange-300">目标 PLC 配置</h4>
           {configs.length > 1 && (
-            <label className="block text-xs text-gray-400">PLC
-              <select value={selectedConfigId} onChange={(event) => { setSelectedConfigId(event.target.value); setGenerated(null); }} className="mt-1 w-full rounded border border-gray-600 bg-gray-900 px-2 py-2 text-sm text-white">
+            <div className="block text-xs text-gray-400">
+              <span id="auto-config-plc-label">PLC</span>
+              <select aria-labelledby="auto-config-plc-label" value={selectedConfigId} onChange={(event) => { setSelectedConfigId(event.target.value); setGenerated(null); }} className="mt-1 w-full rounded border border-gray-600 bg-gray-900 px-2 py-2 text-sm text-white">
                 {configs.map((item, index) => <option key={item.id} value={item.id}>PLC {index + 1} · {item.plcModel || item.projectName}</option>)}
               </select>
-            </label>
+            </div>
           )}
           {config && (
             <div className="rounded border border-gray-700 bg-gray-900 p-3 text-xs text-gray-300">

@@ -139,26 +139,37 @@ ipcMain.handle('openDetectorLog', async (_event, requestedName) => {
 });
 
 const step7LogCategories = new Set(['db-io', 'db-det', 'db-udt', 'fc-det', 'fc-emo', 'fc-lau', 'fc-ge', 'fc-vg', 'fc-ptht']);
+function getToolLogLocation(category) {
+  const root = path.join(app.getPath('userData'), 'logs');
+  if (category === 'signal-cable') return { directory: path.join(root, category), prefix: 'SIGNAL_CABLE_' };
+  if (!step7LogCategories.has(category)) throw new Error('日志类别无效');
+  return { directory: path.join(root, 'step7', category), prefix: `STEP7_${category}_` };
+}
+
 ipcMain.handle('createStep7Log', async (_event, category, content) => {
-  if (!step7LogCategories.has(category)) throw new Error('STEP7 日志类别无效');
-  const logDirectory = path.join(app.getPath('userData'), 'logs', 'step7', category);
-  await fs.promises.mkdir(logDirectory, { recursive: true });
+  const { directory, prefix } = getToolLogLocation(category);
+  await fs.promises.mkdir(directory, { recursive: true });
   const timestamp = new Date().toISOString().replace(/\D/g, '').slice(0, 17);
-  const fileName = `STEP7_${category}_${timestamp}.txt`;
-  const filePath = path.join(logDirectory, fileName);
-  await fs.promises.writeFile(filePath, String(content), 'utf8');
-  return { fileName, filePath };
+  for (let suffix = 0; ; suffix += 1) {
+    const fileName = `${prefix}${timestamp}${suffix ? `_${suffix}` : ''}.txt`;
+    const filePath = path.join(directory, fileName);
+    try {
+      await fs.promises.writeFile(filePath, String(content), { encoding: 'utf8', flag: 'wx' });
+      return { fileName, filePath };
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  }
 });
 
 ipcMain.handle('openStep7Log', async (_event, category, requestedName) => {
-  if (!step7LogCategories.has(category)) throw new Error('STEP7 日志类别无效');
+  const { directory, prefix } = getToolLogLocation(category);
   const fileName = path.basename(String(requestedName || ''));
-  const expectedPrefix = `STEP7_${category}_`;
-  if (fileName !== requestedName || !fileName.startsWith(expectedPrefix) || !/^\d+\.txt$/i.test(fileName.slice(expectedPrefix.length))) {
+  if (fileName !== requestedName || !fileName.startsWith(prefix) || !/^\d+(?:_\d+)?\.txt$/i.test(fileName.slice(prefix.length))) {
     throw new Error('日志文件名无效');
   }
-  const logPath = path.join(app.getPath('userData'), 'logs', 'step7', category, fileName);
-  if (!fs.existsSync(logPath)) throw new Error('找不到对应的 STEP7 日志文件');
+  const logPath = path.join(directory, fileName);
+  if (!fs.existsSync(logPath)) throw new Error('找不到对应的日志文件');
   const openError = await shell.openPath(logPath);
   if (openError) throw new Error(openError);
   return true;

@@ -53,6 +53,20 @@ export const IO_DETAIL_HEADERS = Object.values(IO_WORKBOOK_TEMPLATE.detailColumn
 
 export const IO_DETAIL_COLUMNS = IO_WORKBOOK_TEMPLATE.detailColumns;
 
+export const SIGNAL_CABLE_COLUMNS = {
+  sequence: 0, number: 1, equipment: 2, cable: 3, tag: 4, origin: 5,
+  destination: 6, core: 7, marker: 8, originTerminal: 9, destinationTerminal: 10, remark: 11,
+} as const;
+export const DETECTOR_PANEL_TEMPLATE = {
+  name: '侦测器面板详细表',
+  headerRow: 0,
+  headers: { panel: '侦测器面板/箱体', device: '设备名称' },
+} as const;
+export const SIGNAL_CABLE_HEADERS = [
+  '序列', '拉线编号', '设备名称', '线型', 'IO LIST TAGNAME', '起点', '终点',
+  '线缆颜色/编号', '号码管', '起点接线', '终点接线', '备注',
+] as const;
+
 export function normalizeCabinetName(name: string): string {
   return name.trim().toLocaleLowerCase().replace(/-/g, '_').replace(/_+/g, '_');
 }

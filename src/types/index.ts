@@ -428,6 +428,20 @@ export interface PresetPointConfig {
 /**
  * 预设设备类型列表
  */
+export const SIGNAL_DEVICE_ALIASES = {
+  FAN: 'EEF',
+  EQ: 'SEI',
+  PAS: 'PA',
+  GC: 'Gas Cabinet',
+  MIXER: 'Gas Cabinet',
+} as const;
+
+export function resolveSignalDeviceAlias(name: string): string {
+  const key = name.trim().toUpperCase().replace(/\s+/g, '');
+  return Object.prototype.hasOwnProperty.call(SIGNAL_DEVICE_ALIASES, key)
+    ? SIGNAL_DEVICE_ALIASES[key as keyof typeof SIGNAL_DEVICE_ALIASES] : name;
+}
+
 export const PRESET_DEVICE_TYPES: DeviceTypeConfig[] = [
   { id: 'panel', name: 'Panel', description: '控制盘柜报警', aliases: [], diPoints: 3, doPoints: 0, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [], secondPower: null, doorAlarm: false, tempAlarm: false },
   { id: 'power', name: 'Power', description: '电源故障', aliases: [], diPoints: 1, doPoints: 0, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
@@ -442,7 +456,7 @@ export const PRESET_DEVICE_TYPES: DeviceTypeConfig[] = [
     { name: '绿灯独立', diPoints: 0, doPoints: 4, aiPoints: 0, aoPoints: 0, configType: 'static' },
   ] },
   { id: 'test', name: 'TEST', description: '测试按钮', aliases: [], diPoints: 1, doPoints: 0, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
-  { id: 'sei', name: 'SEI', description: '地震仪', aliases: [], diPoints: 4, doPoints: 0, aiPoints: 1, aoPoints: 0, isCustom: false, presetConfigs: [
+  { id: 'sei', name: SIGNAL_DEVICE_ALIASES.EQ, description: '地震仪', aliases: ['EQ'], diPoints: 4, doPoints: 0, aiPoints: 1, aoPoints: 0, isCustom: false, presetConfigs: [
     { name: 'SW-74', diPoints: 4, doPoints: 0, aiPoints: 1, aoPoints: 0, configType: 'static' },
     { name: 'SW-72', diPoints: 3, doPoints: 0, aiPoints: 1, aoPoints: 0, configType: 'static' },
   ] },
@@ -451,10 +465,8 @@ export const PRESET_DEVICE_TYPES: DeviceTypeConfig[] = [
     { name: '二段干接', diPoints: 1, doPoints: 0, aiPoints: 1, aoPoints: 0, configType: 'static' },
     { name: '一二段干接', diPoints: 2, doPoints: 0, aiPoints: 1, aoPoints: 0, configType: 'static' },
     { name: '一二故障干接', diPoints: 3, doPoints: 0, aiPoints: 1, aoPoints: 0, configType: 'static' },
-    { name: '预一二干接', diPoints: 3, doPoints: 0, aiPoints: 1, aoPoints: 0, configType: 'static' },
-    { name: '预一二故障干接', diPoints: 4, doPoints: 0, aiPoints: 1, aoPoints: 0, configType: 'static' },
   ], selectedPresetName: '单模拟量' },
-  { id: 'gas-cabinet', name: 'Gas Cabinet', description: '气柜模块\n包含GC、GR、BSGS、BSGR四种', aliases: ['GC', 'GR', 'BSGS', 'BSGR'], diPoints: 0, doPoints: 1, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [
+  { id: 'gas-cabinet', name: 'Gas Cabinet', description: '气柜模块\n包含 GC、GR、BSGS、BSGR、Mixer', aliases: ['GC', 'GR', 'BSGS', 'BSGR', 'Mixer'], diPoints: 0, doPoints: 1, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [
     { name: '仅关断', diPoints: 0, doPoints: 1, aiPoints: 0, aoPoints: 0, configType: 'static' },
     { name: '带故障', diPoints: 1, doPoints: 1, aiPoints: 0, aoPoints: 0, configType: 'static' },
   ] },
@@ -470,20 +482,58 @@ export const PRESET_DEVICE_TYPES: DeviceTypeConfig[] = [
     { name: '干接点', diPoints: 4, doPoints: 0, aiPoints: 1, aoPoints: 0, configType: 'dry-contact' },
     { name: '以太网', diPoints: 0, doPoints: 0, aiPoints: 0, aoPoints: 0, configType: 'ethernet' },
   ], inputValves: 1, outputValves: 6, currentConfigType: 'dry-contact', ptMode: 'single', drivePressureLow: true, exhaustInsufficient: true, emo: true, powerFault: true },
-  { id: 'vmp', name: 'VMP', description: '气体阀门盘面', aliases: [], diPoints: 4, doPoints: 1, aiPoints: 1, aoPoints: 0, isCustom: false, presetConfigs: [
+  { id: 'vmp', name: 'VMP', description: '气体阀门盘面', aliases: [], diPoints: 0, doPoints: 0, aiPoints: 1, aoPoints: 0, isCustom: false, presetConfigs: [
     { name: '干接点', diPoints: 3, doPoints: 1, aiPoints: 1, aoPoints: 0, configType: 'dry-contact' },
     { name: '以太网', diPoints: 0, doPoints: 1, aiPoints: 0, aoPoints: 0, configType: 'ethernet' },
-  ], inputValves: 1, outputValves: 0, currentConfigType: 'dry-contact', ptMode: 'single', drivePressureLow: true, exhaustInsufficient: true, emo: true, powerFault: true },
+  ], inputValves: 1, outputValves: 0, currentConfigType: 'dry-contact', ptMode: 'single', onlyPT: true, drivePressureLow: true, exhaustInsufficient: true, emo: true, powerFault: true },
   { id: 'vg', name: 'VG', description: '真空负压表\n含别名PSG（部分项目用PSG表示同一设备）', aliases: ['PSG'], diPoints: 1, doPoints: 0, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
   { id: 'heater', name: 'Heater', description: '加热箱', aliases: [], diPoints: 0, doPoints: 0, aiPoints: 1, aoPoints: 0, isCustom: false, presetConfigs: [] },
   { id: 'pt', name: 'PT', description: '压力变送器', aliases: [], diPoints: 0, doPoints: 0, aiPoints: 1, aoPoints: 0, isCustom: false, presetConfigs: [] },
-  { id: 'co2', name: 'CO2', description: '二氧化碳灭火器', aliases: [], diPoints: 3, doPoints: 0, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
+  { id: 'co2', name: 'CO2', description: '二氧化碳灭火器', aliases: ['ECO2'], diPoints: 3, doPoints: 0, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
   { id: 'scr', name: 'SCR', description: '尾气处理装置', aliases: [], diPoints: 3, doPoints: 0, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
-  { id: 'eef', name: 'EEF', description: '事故排风', aliases: [], diPoints: 0, doPoints: 1, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
-  { id: 'pa', name: 'PA', description: '公共广播', aliases: [], diPoints: 0, doPoints: 1, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
+  { id: 'eef', name: SIGNAL_DEVICE_ALIASES.FAN, description: '事故排风', aliases: ['FAN'], diPoints: 0, doPoints: 1, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
+  { id: 'pa', name: SIGNAL_DEVICE_ALIASES.PAS, description: '公共广播', aliases: ['PAS'], diPoints: 0, doPoints: 1, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
   { id: 'acs', name: 'ACS', description: '门禁系统', aliases: [], diPoints: 0, doPoints: 1, aiPoints: 0, aoPoints: 0, isCustom: false, presetConfigs: [] },
   { id: 'fm', name: 'FM', description: '流量计', aliases: [], diPoints: 0, doPoints: 0, aiPoints: 1, aoPoints: 0, isCustom: false, presetConfigs: [] },
 ];
+
+export function normalizeDeviceTypePresets(device: DeviceTypeConfig): DeviceTypeConfig {
+  const defaults = PRESET_DEVICE_TYPES.find(preset => preset.id === device.id);
+  if (!defaults || device.isCustom) return device;
+  const normalized = { ...device, presetConfigs: defaults.presetConfigs };
+  const aliases = device.aliases ?? [];
+  normalized.aliases = [...aliases, ...defaults.aliases.filter(alias =>
+    resolveSignalDeviceAlias(alias) !== alias
+    && !aliases.some(saved => saved.toUpperCase().replace(/\s+/g, '') === alias.toUpperCase()),
+  )];
+  if (defaults.id === 'det') {
+    const replacement = device.selectedPresetName === '预一二干接' ? '一二段干接'
+      : device.selectedPresetName === '预一二故障干接' || (!device.selectedPresetName && device.diPoints === 4)
+        ? '一二故障干接' : undefined;
+    const preset = defaults.presetConfigs.find(item => item.name === replacement);
+    if (preset) {
+      normalized.selectedPresetName = preset.name;
+      if (!device.customPoints?.length) normalized.diPoints = preset.diPoints;
+    }
+  }
+  if (defaults.id === 'lau' && device.customPoints?.length && defaults.presetConfigs.some(preset =>
+    preset.name === device.selectedPresetName && preset.diPoints === device.diPoints
+    && preset.doPoints === device.doPoints && preset.aiPoints === device.aiPoints && preset.aoPoints === device.aoPoints
+  )) {
+    // 旧版保存内置 LAU 预设时会附带自定义行，遮蔽预设的点位定义。
+    normalized.customPoints = [];
+  }
+  // Upgrade the original VMP defaults while keeping explicitly saved wiring modes.
+  if (defaults.id === 'vmp' && device.onlyPT === undefined && !device.selectedPresetName
+    && device.currentConfigType === 'dry-contact' && device.ptMode === 'single'
+    && device.inputValves === 1 && device.outputValves === 0
+    && device.diPoints === 4 && device.doPoints === 1 && device.aiPoints === 1 && device.aoPoints === 0
+    && !device.customPoints?.length && !device.extraDi?.length && !device.extraDo?.length
+    && !device.extraAi?.length && !device.extraAo?.length) {
+    return { ...normalized, onlyPT: true, diPoints: 0, doPoints: 0 };
+  }
+  return normalized;
+}
 
 /**
  * 创建默认设备类型配置

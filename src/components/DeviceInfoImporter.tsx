@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Upload, Download, X, AlertCircle, CheckCircle, FileSpreadsheet, Trash2 } from 'lucide-react';
 import { DeviceInfoImporter as DeviceImporter } from '../export';
+import { findMatchingDeviceType, getImportedDeviceConfig } from '../export/tools/DeviceInfoImporter';
 import type {
   ImportValidationResult,
   ImportValidationError,
@@ -46,7 +47,7 @@ export const DeviceInfoImporter: React.FC<DeviceInfoImporterProps> = ({
   const [valveConfiguredDevices, setValveConfiguredDevices] = useState<ImportedDevice[]>([]);
 
   const handleDownloadTemplate = () => {
-    DeviceImporter.downloadImportTemplate();
+    DeviceImporter.downloadImportTemplate(deviceTypes);
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -110,9 +111,8 @@ export const DeviceInfoImporter: React.FC<DeviceInfoImporterProps> = ({
     importer: DeviceImporter
   ) => {
     const device = popupDevices[index];
-    const baseConfig = deviceTypes.find(
-      (dt) => dt.name === device.deviceType || dt.aliases.includes(device.deviceType)
-    );
+    const definition = findMatchingDeviceType(deviceTypes, device.deviceType);
+    const baseConfig = definition && getImportedDeviceConfig(device, definition);
     if (!baseConfig) {
       // 找不到基础配置时直接跳过
       if (index + 1 < popupDevices.length) {
@@ -234,9 +234,16 @@ export const DeviceInfoImporter: React.FC<DeviceInfoImporterProps> = ({
     const invalidTestButtonErrors = importResult.errors.filter((e) => e.type === 'invalid_test_button');
     const invalidExpansionValveErrors = importResult.errors.filter((e) => e.type === 'invalid_expansion_valve');
     const invalidValveCountErrors = importResult.errors.filter((e) => e.type === 'invalid_valve_count');
+    const invalidPresetErrors = importResult.errors.filter((e) => e.type === 'invalid_preset_remark');
 
     return (
       <div className="space-y-4">
+        {invalidPresetErrors.length > 0 && <div>
+          <p className="mb-2 font-bold text-red-400">设备预设备注无效</p>
+          <ul className="max-h-40 list-inside list-disc overflow-auto text-sm text-gray-300">
+            {invalidPresetErrors.map(error => <li key={error.rowNumber}>第 {error.rowNumber} 行：{error.message}</li>)}
+          </ul>
+        </div>}
         {importResult.skippedHintRows.length > 0 && (
           <div>
             <p className="text-blue-400 font-bold mb-2">

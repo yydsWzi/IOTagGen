@@ -11,6 +11,7 @@
 
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useSessionPanelActive } from '../SessionPanel';
 import { HotTable } from '@handsontable/react';
 import { registerAllModules } from 'handsontable/registry';
 import { CheckCircle2, RefreshCw, Download, AlertTriangle, FileSpreadsheet, Info, X } from 'lucide-react';
@@ -170,7 +171,8 @@ const VALIDATION_RULES = [
 
 /** 校验规则弹窗组件 */
 function RulesModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  if (!open) return null;
+  const active = useSessionPanelActive();
+  if (!active || !open) return null;
 
   const severityStyle: Record<string, { border: string; badge: string; icon: string }> = {
     error: { border: 'border-red-500/30', badge: 'bg-red-500/15 text-red-400', icon: 'text-red-400' },

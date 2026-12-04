@@ -49,7 +49,7 @@ const ValveDeviceModal: React.FC<ValveDeviceModalProps> = ({
   
   const [ptMode, setPtMode] = useState<'single' | 'mainOnly' | 'allValves'>(device.ptMode || 'single');
   // 仅PT模式（仅VDP/VMP）
-  const [onlyPT, setOnlyPT] = useState(false);
+  const [onlyPT, setOnlyPT] = useState(device.currentConfigType !== 'ethernet' && (device.onlyPT ?? false));
 
   const needsValveConfig = ['VDB', 'VMB', 'VDP', 'VMP'].includes(device.name);
   const needsConfigType = ['VDB', 'VMB', 'VDP', 'VMP'].includes(device.name);
@@ -69,10 +69,10 @@ const ValveDeviceModal: React.FC<ValveDeviceModalProps> = ({
           case 'mainOnly': ai = inputValves; break;
           case 'allValves': ai = totalValves; break;
         }
-        setDiPoints(baseDiCount + extraPoints.DI.length + (onlyPT ? 0 : totalValves));
-        setDoPoints((onlyPT ? 0 : totalValves) + extraPoints.DO.length);
+        setDiPoints(onlyPT ? 0 : baseDiCount + extraPoints.DI.length + totalValves);
+        setDoPoints(onlyPT ? 0 : totalValves + extraPoints.DO.length);
         setAiPoints(ai + extraPoints.AI.length);
-        setAoPoints(extraPoints.AO.length);
+        setAoPoints(onlyPT ? 0 : extraPoints.AO.length);
       } else {
         setDiPoints(extraPoints.DI.length);
         setDoPoints(totalValves + extraPoints.DO.length);
@@ -103,11 +103,11 @@ const ValveDeviceModal: React.FC<ValveDeviceModalProps> = ({
       outputValves: needsValveConfig ? outputValves : undefined,
       currentConfigType: needsConfigType ? configType : undefined,
       ptMode: isDryContact ? ptMode : undefined,
-      onlyPT: isPanelDevice ? onlyPT : undefined,
-      drivePressureLow: isDryContact && !onlyPT ? drivePressureLow : undefined,
-      exhaustInsufficient: isDryContact && !onlyPT && !isPanelDevice ? exhaustInsufficient : undefined,
-      emo: isDryContact && !onlyPT ? emo : undefined,
-      powerFault: isDryContact && !onlyPT ? powerFault : undefined,
+      onlyPT: isPanelDevice ? isDryContact && onlyPT : undefined,
+      drivePressureLow: isDryContact ? drivePressureLow : undefined,
+      exhaustInsufficient: isDryContact && !isPanelDevice ? exhaustInsufficient : undefined,
+      emo: isDryContact ? emo : undefined,
+      powerFault: isDryContact ? powerFault : undefined,
       extraDi: extraPoints.DI,
       extraDo: extraPoints.DO,
       extraAi: extraPoints.AI,
@@ -152,7 +152,7 @@ const ValveDeviceModal: React.FC<ValveDeviceModalProps> = ({
     setOutputValves(presetDevice.outputValves || 0);
     setConfigType((presetDevice.currentConfigType === 'dry-contact' || presetDevice.currentConfigType === 'ethernet') ? presetDevice.currentConfigType : 'dry-contact');
     setPtMode(presetDevice.ptMode || 'single');
-    setOnlyPT(false);
+    setOnlyPT(presetDevice.onlyPT ?? false);
   };
 
   // 获取点位类型的颜色
@@ -179,6 +179,7 @@ const ValveDeviceModal: React.FC<ValveDeviceModalProps> = ({
                 <input
                   type="checkbox"
                   checked={onlyPT}
+                  disabled={!isDryContact}
                   onChange={(e) => setOnlyPT(e.target.checked)}
                   className="w-3.5 h-3.5 accent-orange-500"
                 />
@@ -226,7 +227,10 @@ const ValveDeviceModal: React.FC<ValveDeviceModalProps> = ({
                   干接点
                 </button>
                 <button
-                  onClick={() => setConfigType('ethernet')}
+                  onClick={() => {
+                    setOnlyPT(false);
+                    setConfigType('ethernet');
+                  }}
                   className={`flex-1 px-2 py-1.5 rounded text-sm border ${
                     configType === 'ethernet'
                       ? 'bg-orange-500 border-orange-500 text-white'
@@ -515,7 +519,7 @@ const ValveDeviceModal: React.FC<ValveDeviceModalProps> = ({
         <div className="mb-4 p-2 bg-gray-700 rounded text-xs text-gray-300">
           {isDryContact ? (
             onlyPT ? (
-              <div>仅PT模式: DI={extraPoints.DI.length}, DO={extraPoints.DO.length}, AI={ptMode === 'single' ? '1' : ptMode === 'mainOnly' ? inputValves : totalValves} + {extraPoints.AI.length}, AO={extraPoints.AO.length}</div>
+              <div>仅 PT 模式：DI=0 | DO=0 | AI={aiPoints} | AO=0</div>
             ) : (
               <div>DI = 勾选({baseDiCount}) + 额外({extraPoints.DI.length}) + 阀门({totalValves}) = {totalDiCount} | DO = {totalValves} + 额外({extraPoints.DO.length}) | AI = {ptMode === 'single' ? '1' : ptMode === 'mainOnly' ? `${inputValves}(主阀)` : `${totalValves}(所有阀门)`} + 额外({extraPoints.AI.length}) | AO = {extraPoints.AO.length}</div>
             )

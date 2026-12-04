@@ -1,0 +1,152 @@
+import * as XLSX from 'xlsx-js-style';
+import { validateIOTypeAndAddress } from './IOTypeParser';
+import { IO_DETAIL_COLUMNS as C, IO_WORKBOOK_TEMPLATE, isIODetailHeaderRow, validateIOWorkbookTemplate } from '../template/WorkbookTemplateContract';
+import { getExcelCellString, hasExcelCellStrikethrough } from './ExcelCellUtils';
+
+export interface ImportedIODetail {
+  sheetName: string;
+  cabinetName: string;
+  ioType: 'DI' | 'DO' | 'AI' | 'AO';
+  ioAddress: string;
+  tagName: string;
+  description: string;
+  equipmentType: string;
+  equipmentId: string;
+  remark: string;
+  location: string;
+  feature: string;
+  device: string;
+  row: number;
+  cancelled: boolean;
+  terminalBase: string;
+  relayBase: string;
+}
+
+export function parseIODetails(workbook: XLSX.WorkBook) {
+  let recognized = false;
+  const allDetails: ImportedIODetail[] = [];
+  const sheetNames: string[] = [];
+  const validationErrors: string[] = [];
+
+  // Parse all sheets (each sheet = one cabinet)
+  for (const sheetName of workbook.SheetNames) {
+    if (IO_WORKBOOK_TEMPLATE.fixedSheets.some(name => name === sheetName)) continue;
+    const ws = workbook.Sheets[sheetName];
+    if (!ws || !ws['!ref']) continue;
+
+    // Skip non-IO detail sheets (like Config, Instructions, etc.)
+    // IO detail sheets have typical IO addresses like I0.0, Q0.0, PIW0, etc.
+    const range = XLSX.utils.decode_range(ws['!ref']);
+
+    // Find header row (look for "IO Address" or similar in first few rows)
+    let headerRow = -1;
+    let tagNameCol = -1;
+    let descCol = -1;
+    let equipTypeCol = -1;
+    let equipIdCol = -1;
+    let locationCol = -1;
+    let ioAddrCol = -1;
+    let featureCol = -1;
+    let deviceCol = -1;
+    let ioTypeCol = -1;
+
+    for (let r = range.s.r; r <= Math.min(range.s.r + 10, range.e.r); r++) {
+      tagNameCol = descCol = equipTypeCol = equipIdCol = locationCol = ioAddrCol = featureCol = deviceCol = ioTypeCol = -1;
+      for (let c = range.s.c; c <= range.e.c; c++) {
+        const cell = ws[XLSX.utils.encode_cell({ r, c })];
+        const val = cell?.v?.toString().toLowerCase().trim() || '';
+        if (val === 'tagname-scada' || val === 'tagname') tagNameCol = c;
+        if (val === 'description' || val === '设备注释') descCol = c;
+        if (val === 'equipment' || val === 'equipment type' || val === '设备类型') equipTypeCol = c;
+        if (val === 'equipment id' || val === '设备id' || val === '设备编号') equipIdCol = c;
+        if (val === 'location' || val === '位置') locationCol = c;
+        if (val === 'io' || val === 'io address' || val === 'io地址' || val === '点位地址') ioAddrCol = c;
+        if (val === 'feature' || val === '功能') featureCol = c;
+        if (val === 'device' || val === '设备') deviceCol = c;
+        if (val === 'type' || val === 'io type' || val === 'io类型' || val === '类型') ioTypeCol = c;
+      }
+      if (tagNameCol >= 0 && ioAddrCol >= 0 && ioTypeCol >= 0) {
+        headerRow = r;
+        break;
+      }
+    }
+
+    if (headerRow < 0) continue;
+    recognized = true;
+
+    // If specific columns not found, use fallback column indices based on IO table structure
+    if (tagNameCol < 0) tagNameCol = C.tagName.index;
+    if (descCol < 0) descCol = C.description.index;
+    if (equipTypeCol < 0) equipTypeCol = C.equipment.index;
+    if (equipIdCol < 0) equipIdCol = C.equipmentId.index;
+    if (locationCol < 0) locationCol = C.location.index;
+    if (ioAddrCol < 0) ioAddrCol = C.ioAddress.index;
+    if (featureCol < 0) featureCol = C.feature.index;
+    if (deviceCol < 0) deviceCol = C.device.index;
+    if (ioTypeCol < 0) ioTypeCol = C.ioType.index;
+
+    const detailsBeforeSheet = allDetails.length;
+
+    // Parse data rows
+    for (let r = headerRow + 1; r <= range.e.r; r++) {
+      if (isIODetailHeaderRow(ws, r)) continue;
+      const tagName = ws[XLSX.utils.encode_cell({ r, c: tagNameCol })];
+      const tag = getExcelCellString(tagName);
+      if (!tag) continue;
+      const cell = (c: number) => ws[XLSX.utils.encode_cell({ r, c })];
+      const cancelled = [tagNameCol, descCol, equipTypeCol, equipIdCol].some(c => hasExcelCellStrikethrough(cell(c)));
+
+      const ioAddr = ws[XLSX.utils.encode_cell({ r, c: ioAddrCol })];
+      const ioTypeCell = ws[XLSX.utils.encode_cell({ r, c: ioTypeCol })];
+      const desc = ws[XLSX.utils.encode_cell({ r, c: descCol })];
+      const equipType = ws[XLSX.utils.encode_cell({ r, c: equipTypeCol })];
+      const equipId = ws[XLSX.utils.encode_cell({ r, c: equipIdCol })];
+      const loc = ws[XLSX.utils.encode_cell({ r, c: locationCol })];
+      const feat = ws[XLSX.utils.encode_cell({ r, c: featureCol })];
+      const dev = ws[XLSX.utils.encode_cell({ r, c: deviceCol })];
+
+      const ioTypeResult = validateIOTypeAndAddress(ioTypeCell?.v, ioAddr?.v);
+      const ioType = ioTypeResult.ioType ?? (cancelled ? ioTypeResult.typeFromColumn : undefined);
+      if (!ioType) {
+        if (cancelled) continue;
+        validationErrors.push(`${sheetName} 第 ${r + 1} 行：${ioTypeResult.error}`);
+        continue;
+      }
+
+      allDetails.push({
+        sheetName,
+        cabinetName: sheetName,
+        ioType,
+        ioAddress: ioAddr?.v?.toString() || '',
+        tagName: tag,
+        description: desc?.v?.toString() || '',
+        equipmentType: equipType?.v?.toString() || '',
+        equipmentId: equipId?.v?.toString() || '',
+        remark: getExcelCellString(cell(C.remark.index)),
+        location: loc?.v?.toString() || '',
+        feature: feat?.v?.toString() || '',
+        device: dev?.v?.toString() || '',
+        row: r + 1,
+        cancelled,
+        terminalBase: getExcelCellString(cell(C.panelWireNegative.index)),
+        relayBase: getExcelCellString(cell(C.powerNo.index)),
+      });
+    }
+
+    if (allDetails.length > detailsBeforeSheet) {
+      sheetNames.push(sheetName);
+    }
+  }
+
+  if (validationErrors.length > 0) {
+    const preview = validationErrors.slice(0, 20).join('\n');
+    const remaining = validationErrors.length > 20
+      ? `\n另有 ${validationErrors.length - 20} 条错误未显示。`
+      : '';
+    throw new Error(`L列 IO Type 与J列 IO Address 校验失败，请修改后重新导入：\n${preview}${remaining}`);
+  }
+  if (!recognized && validateIOWorkbookTemplate(workbook).length) {
+    throw new Error('未找到 IO 详情表表头，请选择 IO-List Excel。');
+  }
+  return { details: allDetails, sheetNames };
+}

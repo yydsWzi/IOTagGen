@@ -9,6 +9,7 @@
 
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useSessionPanelActive } from '../SessionPanel';
 import { HotTable } from '@handsontable/react';
 import { registerAllModules } from 'handsontable/registry';
 import { Clipboard, Trash2, ChevronDown, Merge } from 'lucide-react';
@@ -84,6 +85,7 @@ async function copyTbodyHtml(tbody: HTMLTableSectionElement): Promise<boolean> {
 // ─── 主组件 ───────────────────────────────────────────────
 
 export const MergeRowTool = () => {
+  const active = useSessionPanelActive();
   const [mergeInputValue, setMergeInputValue] = useState('3');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [copySuccess, setCopySuccess] = useState(false);
@@ -156,7 +158,7 @@ export const MergeRowTool = () => {
           >
             <ChevronDown size={14} className={`text-gray-300 transition-transform ${dropdownOpen ? 'rotate-180' : ''}`} />
           </button>
-          {dropdownOpen && anchorRef.current && createPortal(
+          {active && dropdownOpen && anchorRef.current && createPortal(
             <div
               ref={dropdownRef}
               className="bg-gray-700 border border-gray-500 rounded-lg shadow-xl py-1 min-w-[96px]"

@@ -7,6 +7,7 @@
  */
 
 import { useState } from 'react';
+import { SessionPanel } from '../SessionPanel';
 import { TableProperties, FunctionSquare } from 'lucide-react';
 import { MergeRowTool } from './MergeRowTool';
 import { FormulaGeneratorTool } from './FormulaGeneratorTool';
@@ -28,8 +29,8 @@ const SUB_TOOLS: SubToolTab[] = [
 export const TableToolGroup = () => {
   const [activeSubTool, setActiveSubTool] = useState<SubToolId>('merge-row');
 
-  const renderSubTool = () => {
-    switch (activeSubTool) {
+  const renderSubTool = (id: SubToolId) => {
+    switch (id) {
       case 'merge-row':
         return <MergeRowTool />;
       case 'formula-gen':
@@ -63,7 +64,9 @@ export const TableToolGroup = () => {
       </div>
 
       {/* 子工具内容 */}
-      {renderSubTool()}
+      {SUB_TOOLS.map(({ id }) => (
+        <SessionPanel key={id} active={activeSubTool === id}>{renderSubTool(id)}</SessionPanel>
+      ))}
     </div>
   );
 };

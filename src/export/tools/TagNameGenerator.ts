@@ -106,41 +106,29 @@ function generateDETPoints(deviceName: string, config: DeviceTypeConfig, cl: str
     points.push({ tagName: `${deviceName}_A1`, comment: `${cl}_一段报警`, ioType: 'DI' });
   };
   const addFault = () => points.push({ tagName: `${deviceName}_SF`, comment: `${cl}_故障报警`, ioType: 'DI' });
-  const addPreAlarm = () => points.push({ tagName: `${deviceName}_A0`, comment: `${cl}_预报警`, ioType: 'DI' });
 
   switch (config.selectedPresetName) {
     case '二段干接':
       points.push({ tagName: `${deviceName}_A2`, comment: `${cl}_二段报警`, ioType: 'DI' });
       break;
     case '一二段干接':
+    case '预一二干接':
       addStageAlarms();
       break;
     case '一二故障干接':
-      addStageAlarms();
-      addFault();
-      break;
-    case '预一二干接':
-      addStageAlarms();
-      addPreAlarm();
-      break;
     case '预一二故障干接':
       addStageAlarms();
-      addPreAlarm();
       addFault();
       break;
     case '单模拟量':
       break;
     default:
-      // 兼容未保存预设名称的旧配置；旧版没有合法的三点/四点 DET 预设。
+      // 未保存预设名称的旧配置按现有报警点数上限兼容。
       if (config.diPoints === 1) {
         points.push({ tagName: `${deviceName}_A2`, comment: `${cl}_二段报警`, ioType: 'DI' });
       } else if (config.diPoints >= 2) {
         addStageAlarms();
-        if (config.diPoints === 3) addFault();
-        if (config.diPoints >= 4) {
-          addPreAlarm();
-          addFault();
-        }
+        if (config.diPoints >= 3) addFault();
       }
   }
 

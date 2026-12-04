@@ -1,5 +1,5 @@
-import { useRef, useEffect, useCallback, useState } from 'react';
-import { Download, CheckCircle, AlertTriangle, Info, Trash2, FileUp, Layers, Settings, ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
+import { useRef, useEffect, useState } from 'react';
+import { Download, CheckCircle, AlertTriangle, Info, Layers, Settings, ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
 import { DeviceInfoImporter } from '../components/DeviceInfoImporter';
 import { DeviceTypeConfigPanel } from '../components/DeviceTypeConfig';
 import { ModuleConfigGenerator } from '../export';
@@ -7,25 +7,30 @@ import type { ImportedDevice } from '../export';
 import { parseProjectNameFromFileName } from '../export/tools/IOSheetParser';
 import { useConfigStore } from '../store/configStore';
 import { useIOAddContext } from '../contexts/IOAddContext';
-import type { ParseOldIOResult } from '../contexts/IOAddContext';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../components/BusyInteractionGuard';
+import { useSessionPanelActive } from '../components/SessionPanel';
+import { useSharedIO } from '../contexts/SharedIOContext';
+import { IODetailImporter } from '../components/IODetailImporter';
 
 export const ConfigFromIOPage = () => {
   const { config, configs, deviceTypes, projectInfo, loadConfigs, setProjectInfoName } = useConfigStore();
   const [isGenerating, setIsGenerating] = useState(false);
   const [validationExpanded, setValidationExpanded] = useState(true);
   const [previewExpanded, setPreviewExpanded] = useState(true);
+  const { source } = useSharedIO();
+  const active = useSessionPanelActive();
+  const [failedSource, setFailedSource] = useState<{ file: File; message: string } | null>(null);
   const {
     baseIOSheet,
     occupiedMap,
     existingData,
     validation,
-    pointUsage,
+    pointUsage: parsedPointUsage,
     allCabinetNames,
     parsedConfig,
     importedDevices,
     preview,
-    moduleGenerated,
+    moduleGenerated: parsedModuleGenerated,
     isParsing,
     setParsing,
     setParseResult,
@@ -34,6 +39,9 @@ export const ConfigFromIOPage = () => {
     setModuleGenerated,
     clearAll,
   } = useIOAddContext();
+  const sourceParsed = Boolean(source && source.file === baseIOSheet);
+  const pointUsage = sourceParsed ? parsedPointUsage : null;
+  const moduleGenerated = sourceParsed && parsedModuleGenerated;
   const generatorRef = useRef(new ModuleConfigGenerator(config, deviceTypes, configs, parsedConfig));
 
   useEffect(() => {
@@ -55,44 +63,46 @@ export const ConfigFromIOPage = () => {
     setPreview(plan.preview);
   }, [pointUsage, existingData, allCabinetNames, moduleGenerated, setPreview]);
 
-  const baseIOSheetRef = useRef<HTMLInputElement>(null);
-
   const handleDevicesImported = (devices: ImportedDevice[]) => {
     setImportedDevices(devices);
   };
 
-  const handleBaseIOSheetUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setParsing(true);
-    await waitForBusyGuardPaint();
-    try {
-      const result = (await generatorRef.current.parseOldIOSheet(file)) as ParseOldIOResult;
-      setParseResult(result, file);
-      if (generatorRef.current.isParsedConfigsEquivalentToCurrent()) {
-        setModuleGenerated(true);
-        setPreview(null);
-      }
-      const projectName = parseProjectNameFromFileName(file.name);
-      if (projectName) setProjectInfoName(projectName);
-    } catch (err) {
-      console.error('解析旧IO表失败:', err);
-      const message = err instanceof Error ? err.message : '未知错误';
-      alert(`解析旧IO表失败：\n${message}`);
-    } finally {
-      setParsing(false);
+  useEffect(() => {
+    if (!source) {
+      if (baseIOSheet) clearAll();
+      setFailedSource(null);
+      return;
     }
-    e.target.value = '';
-  }, [setParsing, setParseResult]);
-
-  const handleClearBaseIOSheet = useCallback(() => {
-    clearAll();
-    if (baseIOSheetRef.current) baseIOSheetRef.current.value = '';
-  }, [clearAll]);
+    if (!active || baseIOSheet === source.file || failedSource?.file === source.file) return;
+    let cancelled = false;
+    const parse = async () => {
+      setParsing(true);
+      await waitForBusyGuardPaint();
+      if (cancelled) return;
+      try {
+        const result = generatorRef.current.parseOldIOSheet(source.workbook, source.file.name);
+        setParseResult(result, source.file);
+        if (generatorRef.current.isParsedConfigsEquivalentToCurrent()) {
+          setModuleGenerated(true);
+          setPreview(null);
+        }
+        const projectName = parseProjectNameFromFileName(source.file.name);
+        if (projectName) setProjectInfoName(projectName);
+      } catch (cause) {
+        setFailedSource({ file: source.file, message: cause instanceof Error ? cause.message : String(cause) });
+      } finally {
+        setParsing(false);
+      }
+    };
+    void parse();
+    return () => {
+      cancelled = true;
+      setParsing(false);
+    };
+  }, [active, source, baseIOSheet, failedSource, clearAll, setParsing, setParseResult, setModuleGenerated, setPreview, setProjectInfoName]);
 
   const handleGenerateModuleConfig = async () => {
-    if (!pointUsage) {
+    if (!sourceParsed || !pointUsage) {
       alert('请先导入旧IO表');
       return;
     }
@@ -120,7 +130,7 @@ export const ConfigFromIOPage = () => {
   };
 
   const handleExportIO = () => {
-    if (!pointUsage) {
+    if (!sourceParsed || !pointUsage) {
       alert('请先导入旧IO表');
       return;
     }
@@ -174,31 +184,13 @@ export const ConfigFromIOPage = () => {
 
         {/* 右侧：导入旧IO表、新增设备导入、生成/导出 */}
         <div className="space-y-4">
-          <div className="bg-gray-800 rounded-lg p-4">
-            <h3 className="text-white font-bold text-lg flex items-center gap-2 mb-3">
-              <span className="text-blue-500">●</span>
-              导入旧IO表
-            </h3>
-            <div className="space-y-3 text-sm">
-              <p className="text-gray-400">
-                上传之前生成的 IO 详情 Excel，系统将读取全部 PLC 的 Config 和 IO 点位统计，并恢复各 PLC 的从站通讯协议、IP 和站号。
-              </p>
-
-              {baseIOSheet ? (
-                <div className="p-3 bg-gray-700 rounded-lg">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-green-400 flex items-center gap-1 text-xs min-w-0">
-                      <CheckCircle className="w-3 h-3 flex-shrink-0" />
-                      <span className="truncate">{baseIOSheet.name}</span>
-                    </span>
-                    <button
-                      onClick={handleClearBaseIOSheet}
-                      className="flex items-center gap-1 px-2 py-1 text-gray-400 hover:text-red-400 hover:bg-gray-600 rounded text-xs transition-colors flex-shrink-0"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      清除
-                    </button>
-                  </div>
+          <IODetailImporter title="导入旧IO表">
+            <p className="text-gray-400">IO新增会读取共享表中的全部 PLC 配置、通讯协议和点位占用。</p>
+            {failedSource?.file === source?.file && failedSource && (
+              <p role="alert" className="whitespace-pre-line rounded bg-red-900/40 p-2 text-red-300">{failedSource.message}</p>
+            )}
+            {sourceParsed && (
+              <div className="rounded bg-gray-700 p-3">
 
                   {validation && (
                     <div className="mt-2">
@@ -254,29 +246,10 @@ export const ConfigFromIOPage = () => {
                       })}
                     </div>
                   )}
-                </div>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => baseIOSheetRef.current?.click()}
-                    disabled={isParsing}
-                    className="flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 text-white rounded text-xs transition-colors"
-                  >
-                    <FileUp className="w-3 h-3" />
-                    {isParsing ? '解析中...' : '选择旧IO表'}
-                  </button>
-                  <input
-                    ref={baseIOSheetRef}
-                    type="file"
-                    accept=".xlsx,.xls"
-                    onChange={handleBaseIOSheetUpload}
-                    className="hidden"
-                  />
-                  <span className="text-xs text-gray-500">必填</span>
-                </div>
-              )}
+              </div>
+            )}
 
-              {preview && preview.length > 0 && !moduleGenerated && (
+              {sourceParsed && preview && preview.length > 0 && !moduleGenerated && (
                 <div className="bg-gray-800 rounded-lg p-3 border border-gray-700">
                   <button type="button" onClick={() => setPreviewExpanded((expanded) => !expanded)} aria-expanded={previewExpanded} className="w-full text-left text-white font-bold text-sm flex items-center justify-between mb-2 hover:text-gray-200 transition-colors">
                     <span className="text-green-500">●</span>
@@ -325,8 +298,7 @@ export const ConfigFromIOPage = () => {
                   </button>
                 </div>
               )}
-            </div>
-          </div>
+          </IODetailImporter>
 
           {moduleGenerated ? (
             <DeviceInfoImporter

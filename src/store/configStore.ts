@@ -42,6 +42,7 @@
 import { create } from 'zustand';
 import { PLCConfig, SlotConfig, StationConfig, CabinetConfig, DEFAULT_CONFIG, createDefaultSlot, createDefaultStation, createDefaultCabinet, MODULE_ADDRESS_INCREMENT, createDefaultConfig, getStationSlotNumbers, isCommunicationModule, DeviceTypeConfig, PRESET_DEVICE_TYPES, createDefaultDeviceType } from '../types';
 import { FIRST_IM_HOST, getImIpAssignments, hasLegacyImSettings, isImIpUnlocked, migrateImSubnet, parseImIp } from '../export/tools/ImIpAddress';
+import { normalizeDeviceTypePresets } from '../types';
 import { getStationCommunication, getStationModuleTypes, getStationProtocol, parseManualStationAddress, STATION_PROTOCOLS } from '../export/tools/StationCommunication';
 import type { StationProtocol } from '../types';
 import {
@@ -1613,14 +1614,7 @@ export const useConfigStore = create<ConfigStore>((set, get) => ({
             configs: recalculatedConfigs,
             activeConfigId: activeConfig.id,
             projectInfo: projectInfo || { projectName: 'CS-GMS-TEST' },
-            deviceTypes: (data.deviceTypes || []).map((dt: DeviceTypeConfig) => {
-              // 预设设备：同步最新的 presetConfigs，确保代码新增的预设能自动生效
-              const preset = PRESET_DEVICE_TYPES.find(p => p.id === dt.id);
-              if (preset) {
-                return { ...dt, presetConfigs: preset.presetConfigs };
-              }
-              return dt;
-            }),
+            deviceTypes: (data.deviceTypes || []).map(normalizeDeviceTypePresets),
           });
           if (savedConfigs.some(hasLegacyImSettings)) {
             try {
@@ -1673,7 +1667,7 @@ export const useConfigStore = create<ConfigStore>((set, get) => ({
   })),
 
   insertDeviceType: (device) => set((state) => ({
-    deviceTypes: [...state.deviceTypes, device],
+    deviceTypes: [...state.deviceTypes, normalizeDeviceTypePresets(device)],
   })),
 
   removeDeviceType: (deviceTypeId) => set((state) => ({
@@ -1682,7 +1676,7 @@ export const useConfigStore = create<ConfigStore>((set, get) => ({
 
   updateDeviceType: (deviceTypeId, updates) => set((state) => ({
     deviceTypes: state.deviceTypes.map(d =>
-      d.id === deviceTypeId ? { ...d, ...updates } : d
+      d.id === deviceTypeId ? normalizeDeviceTypePresets({ ...d, ...updates, id: d.id }) : d
     ),
   })),
 

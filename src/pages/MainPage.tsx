@@ -26,7 +26,7 @@
  * - 常见问题解答
  */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { Database, Settings, FileSpreadsheet, BarChart3, HelpCircle, ChevronLeft, ChevronRight, MessageSquare, Wrench, Zap, Layers } from 'lucide-react';
 import { ConfigPage } from './ConfigPage';
 import { ConfigFromIOPage } from './ConfigFromIOPage';
@@ -36,7 +36,10 @@ import { EngineerToolsPage } from './EngineerToolsPage';
 import { PowerCablePage } from './PowerCablePage';
 import { PointCheckPage } from './PointCheckPage';
 import { ActionButtons } from '../components/ActionButtons';
+import { SessionPanel } from '../components/SessionPanel';
 import { IOAddProvider } from '../contexts/IOAddContext';
+import { SharedIOProvider, useSharedIO } from '../contexts/SharedIOContext';
+import { IODetailImporter } from '../components/IODetailImporter';
 
 type TabType = 'config' | 'config-from-io' | 'io-table' | 'signal-table' | 'power-cable' | 'plc-table' | 'hmi-table' | 'point-check' | 'tools' | 'help' | 'feedback';
 
@@ -64,21 +67,24 @@ export const MainPage = () => {
   const [activeTab, setActiveTab] = useState<TabType>('config');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-  const setActiveTabRef = useRef(setActiveTab);
-  setActiveTabRef.current = setActiveTab;
+  const [pageVersions, setPageVersions] = useState<Partial<Record<TabType, number>>>({});
+
+  const resetPage = () => {
+    setPageVersions(versions => ({ ...versions, [activeTab]: (versions[activeTab] ?? 0) + 1 }));
+  };
 
   useEffect(() => {
     const handler = (e: CustomEvent<{ tab: TabType }>) => {
       if (navItems.some((item) => item.id === e.detail.tab)) {
-        setActiveTabRef.current(e.detail.tab);
+        setActiveTab(e.detail.tab);
       }
     };
     window.addEventListener('navigate-tab', handler as EventListener);
     return () => window.removeEventListener('navigate-tab', handler as EventListener);
   }, []);
 
-  const renderContent = () => {
-    switch (activeTab) {
+  const renderContent = (tab: TabType) => {
+    switch (tab) {
       case 'config':
         return <ConfigPage />;
       case 'config-from-io':
@@ -107,6 +113,7 @@ export const MainPage = () => {
   };
 
   return (
+    <SharedIOProvider>
     <IOAddProvider>
     <div className="flex h-screen bg-gray-900">
       <aside 
@@ -162,18 +169,24 @@ export const MainPage = () => {
           <div className="text-gray-400 text-sm">
             {navItems.find(item => item.id === activeTab)?.label || ''}
           </div>
-          <ActionButtons activeTab={activeTab} />
+          <ActionButtons activeTab={activeTab} onResetPage={resetPage} />
         </div>
         <div className="flex-1 overflow-auto">
-          {renderContent()}
+          {navItems.map(({ id }) => (
+            <SessionPanel key={`${id}-${pageVersions[id] ?? 0}`} active={activeTab === id} className="h-full">
+              {renderContent(id)}
+            </SessionPanel>
+          ))}
         </div>
       </main>
     </div>
     </IOAddProvider>
+    </SharedIOProvider>
   );
 };
 
 const FeaturePage = ({ title, description }: { title: string; description: string }) => {
+  const { source } = useSharedIO();
   return (
     <div className="p-8">
       <div className="bg-gray-800 rounded-lg p-8 text-center">
@@ -181,11 +194,10 @@ const FeaturePage = ({ title, description }: { title: string; description: strin
         <h2 className="text-2xl font-bold text-white mb-2">{title}</h2>
         <p className="text-gray-400">{description}</p>
         <div className="mt-8 p-4 bg-gray-700 rounded-lg">
-          <p className="text-gray-300">
-            此功能正在开发中，请先在「模块配置」中完成PLC模块配置，以便后续生成各类表格。
-          </p>
+          <p className="text-gray-300">{source ? '已就绪，表格生成功能正在开发中。' : '可先导入共享 IO 表，供其他页面使用。'}</p>
         </div>
       </div>
+      <div className="mt-4"><IODetailImporter /></div>
     </div>
   );
 };
@@ -355,6 +367,7 @@ const HelpPage = () => {
                   </div>
                   <div className="border-t border-gray-600 pt-3">
                     <h4 className="text-sm font-medium text-purple-400 mb-2">LAU 带测试按钮</h4>
+                    <p className="mb-2 text-sm text-gray-300">设备点位表备注可填写该类型的预设名称，或写成「预设：名称」。例如 LAU 填「红蜂鸣合并、带测试按钮」，只调整这一台设备。每台限一个预设，空白沿用设备类型当前配置。IO 表 T 列会保留备注，供信号拉线表核对点位、计算线芯和按预设出样。</p>
                     <p className="text-gray-300 text-sm">LAU 设备备注填写"带测试按钮"时，系统会基于 LAU 设备信息额外生成 1 个 TEST 类型的 DI 点位，无需单独导入 TEST 设备。</p>
                     <p className="text-gray-400 text-xs mt-1">仅 LAU 设备支持此备注；其他设备类型填写"带测试按钮"将被视为验证错误。示例：设备类型=LAU，备注=带测试按钮。</p>
                   </div>
@@ -376,7 +389,7 @@ const HelpPage = () => {
                   <div className="border-t border-gray-600 pt-3">
                     <h4 className="text-sm font-medium text-green-400 mb-2">通过“IO新增”追加设备</h4>
                     <ol className="text-gray-400 text-xs mt-2 space-y-1 list-decimal list-inside">
-                      <li>进入“IO新增”，上传之前生成的 IO 详情 Excel。系统会识别 Config 中的全部 PLC 区块，恢复所记录的通讯协议、IP 和站号。</li>
+                      <li>在 IO新增、信号拉线表、PLC点位对照表或 HMI点表任一页导入之前生成的 IO 详情 Excel。打开 IO新增时，系统会识别共享表 Config 中的全部 PLC 区块，恢复所记录的通讯协议、IP 和站号。</li>
                       <li>生成整套PLC模块配置，再到模块配置页面逐套检查或调整</li>
                       <li>返回“IO新增”导入新设备，系统会在全部PLC中按盘柜归属和各自容量检查空余点位</li>
                       <li>O:T任一单元格非空即视为占用，新数据不得覆盖</li>
@@ -394,7 +407,7 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-orange-400 mb-2">清除功能</h4>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• <strong>设备信息清除</strong>：导入成功提示栏右侧点击"清除"按钮，清除已导入设备和验证结果</li>
-                      <li>• <strong>旧IO表清除</strong>：在“IO新增”页面点击旧表文件名右侧的"清除"按钮</li>
+                      <li>• <strong>清除共享 IO 表</strong>：任一共享页面点击「清除共享 IO 表」，同时清除四页的来源与依赖旧表的结果。</li>
                       <li>• 清除后可重新导入新的文件</li>
                     </ul>
                   </div>
@@ -451,6 +464,7 @@ const HelpPage = () => {
                   <div>
                     <h4 className="text-sm font-medium text-orange-400 mb-2">预设设备类型</h4>
                     <p className="text-gray-300 text-sm">系统提供19种预设设备类型，可直接使用或修改点位配置：</p>
+                    <p className="mt-2 text-gray-300 text-sm">点击设备行中 DI、DO、AI 或 AO 的数字，可查看该类点位的名称和注释。点数为 0 时会显示空列表提示。</p>
                     <div className="grid grid-cols-3 gap-2 text-xs mt-2">
                       <div className="flex items-center gap-2">
                         <span className="text-gray-400">Panel</span>
@@ -477,7 +491,7 @@ const HelpPage = () => {
                         <span className="text-gray-500">测试按钮</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-gray-400">SEI</span>
+                        <span className="text-gray-400">SEI（EQ）</span>
                         <span className="text-gray-500">地震仪</span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -490,7 +504,7 @@ const HelpPage = () => {
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-gray-400">Gas Cabinet</span>
-                        <span className="text-gray-500">气柜模块(GC/GR/BSGS/BSGR)</span>
+                        <span className="text-gray-500">气柜模块（GC、GR、BSGS、BSGR、Mixer）</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-gray-400">VDB/VMB</span>
@@ -513,11 +527,11 @@ const HelpPage = () => {
                         <span className="text-gray-500">压力变送器</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-gray-400">EEF</span>
+                        <span className="text-gray-400">EEF（FAN）</span>
                         <span className="text-gray-500">事故排风</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-gray-400">PA</span>
+                        <span className="text-gray-400">PA（PAS）</span>
                         <span className="text-gray-500">公共广播</span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -530,9 +544,10 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-orange-400 mb-2">预设配置</h4>
                     <p className="text-gray-300 text-sm">部分设备类型支持多种预设点位配置，可通过下拉列表快速切换：</p>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
-                      <li>• DET：单模拟量 / 二段干接 / 一二段干接 / 一二故障干接（增加 SF 故障报警） / 预一二干接（增加 A0 预报警） / 预一二故障干接（同时增加 SF、A0）</li>
+                      <li>• DET：单模拟量 / 二段干接 / 一二段干接 / 一二故障干接（增加 SF 故障报警）</li>
                       <li>• EMO：双触点 / 单触点</li>
-                      <li>• LAU：红黄蜂鸣 / 绿灯独立</li>
+                      <li>• LAU 绿灯独立依次为 G（绿灯）、Y（黄灯）、R（红灯）、BZ（蜂鸣）。红黄蜂鸣依次为 Y（黄灯）、R（红灯）、BZ（蜂鸣）。红蜂鸣合并依次为 Y（黄灯）、R_BZ（红灯&amp;蜂鸣）。绿灯通过黄灯继电器常闭触点出线时，接线计算另计一芯。</li>
+                      <li>• VMP 默认仅 PT，设备类型列表会标注「仅 PT」。</li>
                       <li>• SEI：SW-74 / SW-72</li>
                       <li>• Gas Cabinet：仅关断 / 带故障</li>
                       <li>• VDB/VMB/VDP/VMP：干接点 / 以太网</li>
@@ -661,10 +676,16 @@ const HelpPage = () => {
                 <div className="bg-gray-700 rounded-lg p-4 space-y-4">
                   <div>
                     <h4 className="text-sm font-medium text-orange-400 mb-2">功能说明</h4>
-                    <p className="text-gray-300 text-sm">当前可配置设备接线参数、导入 IO 详情表并查看统计。Excel 导出仍在开发中。</p>
+                    <p className="text-gray-300 text-sm">导入 IO 详情表后，先导出设备样表。修订并回导样表后，即可按盘柜导出成品。</p>
+                    <p className="text-gray-400 text-xs mt-2">同组设备共用样表 Sheet，每种设备类型和备注指定的预设各占独立行区块。可修订 E、G、H、I、K、L 列，终点接线可留空。保留样表 Sheet 名、表头和行顺序。样表 B 列从各设备的 F 列提取盘柜编号，成品从 A1 标题提取。底座直连的每个 DO 默认使用第 1 组触点。</p>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
-                      <li>• 设备接线配置：管理19种设备类型的线型、公共端、预设配置</li>
+                      <li>• 设备接线配置：宽屏显示在左侧，窄屏显示在导入区上方。按点位预设计算最小需求芯数，支持编辑实际使用线型。</li>
                       <li>• IO详情表导入：导入IO表生成的Excel，提取设备IO信息</li>
+                      <li>• 预设和实际各只有一个同类型 IO 点时，允许后缀不同，导出保留 IO 表原 TagName。</li>
+                      <li>• 报警灯与测试按钮分别出线。默认红黄蜂鸣和绿灯独立使用 5 芯，红蜂鸣合并使用 4 芯。TEST 独用 2 芯，以「设备名_TEST」单独编号。</li>
+                      <li>• LAU 样表固定五行，成品中的 TEST 紧跟对应灯组。多拼线单独编号，同一缆内同一点位合并 TagName，号码管后缀以空格分隔。SEI 单独增加 24V 和 0V 两芯非屏蔽供电。</li>
+                      <li>• 拉线表标题使用 26 号字，首行高 40 磅。L 列备注数据开启自动换行，备注公式在点位之间插入换行符。导出的工作簿在 Excel 打开时重算公式。</li>
+                      <li>• VDB、VDP、VMB 可在 IO 表 T 列 Remark 填写「1进4出」等阀门数量，VMB 还可填写「带扩充口气动阀」。多个编号扩充点需在各自的行填写该备注。自动线型按实际点位重算，点位不符或手填线型不足时按设备类型列出，展开后逐台核对。</li>
                     </ul>
                   </div>
                   <div className="border-t border-gray-600 pt-3">
@@ -672,28 +693,28 @@ const HelpPage = () => {
                     <ol className="text-gray-400 text-xs mt-2 space-y-1 list-decimal list-inside">
                       <li>在设备接线配置中配置各设备的线型和公共端参数</li>
                       <li>在IO详情表页面完成IO表配置并导出Excel</li>
-                      <li>返回信号拉线表页面，导入刚导出的IO详情表Excel</li>
+                      <li>在任一共享页面导入刚导出的 IO 详情表 Excel。信号拉线表会直接使用这份表。</li>
+                      <li>自定义设备类型会自动出现在接线配置中。若显示「待配置设备类型」或「待配置点位」，请到 IO 详情表的设备类型配置补充对应定义。</li>
                       <li>查看已导入的盘柜及 DI、DO、AI、AO 点数</li>
+                      <li>导出设备样表，在 Excel 中修订后回导，再导出信号拉线表。公式校验失败时，按日志中的样表名和单元格地址定位。成品首张为「表格说明」，其后按盘柜分页。</li>
+                      <li>样表导出、回导和成品导出后，可在「处理日志」中点击「打开详细日志」。桌面版在应用用户数据目录保存 TXT，网页版发起 TXT 下载。</li>
                     </ol>
                   </div>
                   <div className="border-t border-gray-600 pt-3">
                     <h4 className="text-sm font-medium text-blue-400 mb-2">设备接线参数</h4>
-                    <table className="w-full text-xs">
-                      <thead>
-                        <tr className="text-gray-400">
-                          <th className="text-left py-1">设备</th>
-                          <th className="text-left py-1">线型</th>
-                          <th className="text-left py-1">公共端</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr className="border-t border-gray-600"><td className="text-gray-300 py-1">Alarm/SEI/VG/Heater/PT/PA/FM</td><td className="text-gray-300 py-1">2芯屏蔽线</td><td className="text-gray-300 py-1">是</td></tr>
-                        <tr className="border-t border-gray-600"><td className="text-gray-300 py-1">DET/CO2</td><td className="text-gray-300 py-1">4芯屏蔽线</td><td className="text-gray-300 py-1">是</td></tr>
-                        <tr className="border-t border-gray-600"><td className="text-gray-300 py-1">EMO/SCR</td><td className="text-gray-300 py-1">4芯线</td><td className="text-gray-300 py-1">否</td></tr>
-                        <tr className="border-t border-gray-600"><td className="text-gray-300 py-1">LAU</td><td className="text-gray-300 py-1">4芯线</td><td className="text-gray-300 py-1">否</td></tr>
-                        <tr className="border-t border-gray-600"><td className="text-gray-300 py-1">Gas Cabinet/VDB/VDP/VMB/VMP/ACS/EEF</td><td className="text-gray-300 py-1">多芯线缆</td><td className="text-gray-300 py-1">视设备</td></tr>
-                      </tbody>
-                    </table>
+                    <ul className="space-y-1 text-xs text-gray-300">
+                      <li>KVVR 为非屏蔽线，KVVRP 为屏蔽线。例如 KVVRP 2*1mm² 表示两芯、每芯 1 mm²。</li>
+                      <li>全局线径默认 1 mm²。应用新值时，替换设备中等于原全局值的线径，其他线径保留。</li>
+                      <li>在设备行设置中分别勾选 DI 和 DO 公共端。EMO 禁用公共端，VDB、VDP、VMB 默认启用 DI、关闭 DO。普通 DO 共用公共端时，备注列列出柜内短接点。报警灯直连底座时，供电备注引用各继电器 COM。</li>
+                      <li>普通 AI 默认接 24V、+、−。手填线型满足各点最小芯数后，余芯按 IO 顺序分配给普通 AI 的 0V。设备行设置中可逐点勾选「两线制变送器」，使用两芯屏蔽线接 24V、+。SEI（EQ）、VDB、VMB、VDP 的 AI 固定用两芯屏蔽线接 +、−。SEI 由 X10 / X11 独立供电。VDB、VMB、VDP 无需 24V / 0V 接线。</li>
+                      <li>点击全局线径旁的「DO 接线设置」打开弹窗。默认使用外引端子排。继电器底座可切换单组或双组，直接点击图中的 COM、NC、NO 编号编辑。图中 COM 接通 NC，表示线圈未励磁。</li>
+                      <li>在 DO 接线和设备接线弹窗中，直接点击下拉框切换配置，或按 Tab 聚焦后用方向键选择。</li>
+                      <li>纯 DI/DO 用 KVVR，AI、AO 信号用 KVVRP，多支 PT 可合用一根多芯屏蔽线。芯数按实际需求计算。</li>
+                      <li>VMP 勾选「仅 PT」时，单个 AI 用一根三芯屏蔽线接 24V、+、−。常规 VMP 按 VMB 规则接线，AI 每点用两芯屏蔽线接 +、−。</li>
+                      <li>DET 勾选面板表查找后必须导入「侦测器面板详细表」。面板表首行须各有一个「侦测器面板/箱体」和「设备名称」表头，终点公式按表头定位列。热裂解单独供电也可读取 IO-List Remark 中的「带裂解器」。关闭面板表查找时，终点公式引用设备名称。裂解器供电电缆紧跟对应 DET，X10/X11 按盘柜顺序排号。</li>
+                      <li>在「使用线型」列填写实际规格，例如 KVVR 6*1 或 KVVR 6*1 + KVVRP 2*1。回车或离开输入框时补齐 mm²，格式错误或芯数不足会标红，清空输入可恢复自动计算。</li>
+                      <li>先用 KVVRP 满足必须屏蔽的芯数，再用剩余 KVVRP 和 KVVR 满足普通芯数。KVVR 无法补足屏蔽芯。</li>
+                    </ul>
                   </div>
                   <details className="bg-gray-700 rounded-lg p-4">
                     <summary className="text-gray-300 font-medium cursor-pointer">EMO设备的NC和NO触点是如何分配的？</summary>
@@ -1072,7 +1093,7 @@ const HelpPage = () => {
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• 普通 DET 与 DET_O2 可在同一 STL/TXT 中处理；DET_TAPE 必须单独生成。通讯点表严格使用 B=IO-LIST-Tagname、E=PLC-Tagname、F=DB号-结构体起始字节，外层 FC 和 SPN 地址均以 F 列为准</li>
                       <li>• 内部 FC 下拉会同步 CALL FC 及 LAU/GE 接口数量；氧气结构可勾选 FC109 斜率专属调用，ALM_MODE 自动为 1</li>
-                      <li>• DET 预设支持单模拟量、二段干接、一二段干接、一二故障干接、预一二干接、预一二故障干接；IO-List O 列精确匹配，_PV 必须为 PIW；_A0/_A1/_A2/_SF 分别写入 ALM0/1/2/FLT 对应的 L 输入，I 位地址转换到 DB3</li>
+                      <li>• DET 预设支持单模拟量、二段干接、一二段干接、一二故障干接；IO-List O 列精确匹配，_PV 必须为 PIW；_A0/_A1/_A2/_SF 分别写入 ALM0/1/2/FLT 对应的 L 输入，I 位地址转换到 DB3</li>
                       <li>• 预设需要的报警点未在 IO 表找到时，对应 L 输入使用 DB5.DBX 0.0 并在结果日志列为警告；PV 缺失、IO 点 O:R 带删除线、地址非法、重复或 Description 不完整仍中止</li>
                       <li>• 每次生成均会在应用日志目录写入 DET_FC_*.txt 详细处理日志；点击“打开详细日志”可使用系统默认文本程序查看，浏览器运行时则下载并打开日志 TXT</li>
                       <li>• TAPE 需要额外 A:F 对照表，但不读取 IO-List；未勾选模式2使用 AI_IN，勾选模式2使用 ALM0/1/2_IN 与 FLT_IN，TITLE 注释直接使用通讯表 B 列值。TAPE及区域隔离模板均以数据Sheet作为第一个工作表、说明Sheet置后，数据Sheet第2行是自动忽略的填写说明，实际数据从第3行开始</li>
@@ -1342,7 +1363,8 @@ const HelpPage = () => {
                   </details>
                   <details className="bg-gray-700 rounded-lg p-4">
                     <summary className="text-gray-300 font-medium cursor-pointer">全局操作按钮在不同页面有什么区别？</summary>
-                    <p className="text-gray-400 text-sm mt-2">页面顶部的全局按钮在所有页面可用。“保存”将配置写入本地存储，并生成包含 PLC、项目信息和设备类型的带时间戳 JSON 备份；EXE 版保存在 EXE 同级的 config-backups 文件夹，浏览器版下载文件。“导出配置”可选择 JSON 保存位置，“导入配置”可从 JSON 文件恢复。“导出Excel”和“重置”根据当前页面执行对应功能。模块配置页面导出包含 Config 表和 IO 详情表的 Excel，IO 详情表页面导出包含设备点位数据的完整 IO 表（与页面内“生成IO表”按钮效果一致）。信号拉线表的 Excel 导出仍在开发中。</p>
+                    <p className="text-gray-400 text-sm mt-2">页面顶部的“保存”将配置写入本地存储，并生成包含 PLC、项目信息和设备类型的带时间戳 JSON 备份。EXE 版保存在 EXE 同级的 config-backups 文件夹，浏览器版下载文件。“导出配置”可选择 JSON 保存位置，“导入配置”可从 JSON 文件恢复。“导出Excel”根据当前页面执行对应功能。模块配置页面导出包含 Config 表和 IO 详情表的 Excel，IO 详情表页面导出包含设备点位数据的完整 IO 表。信号拉线表页在载入修订样表后导出成品，否则导出设备样表。</p>
+                    <p className="text-gray-400 text-sm mt-2">切换页面和子工具时，导入的文档、粘贴内容和结果保留在当前会话。关闭网页、退出程序或重新加载会结束当前会话。顶部“重置”可清理当前页的数据，工程师小工具页的“重置”清理该页所有子工具，电力拉线表使用“清除数据”。已保存的项目配置可在下次打开时载入。</p>
                   </details>
                   <details className="bg-gray-700 rounded-lg p-4">
                     <summary className="text-gray-300 font-medium cursor-pointer">复制后可以粘贴多次吗？</summary>

@@ -88,8 +88,8 @@ export class ModuleConfigGenerator {
   /**
    * 解析旧 IO 详情表，返回占用位图、点位统计等信息。
    */
-  async parseOldIOSheet(file: File): Promise<ParseOldIOResult> {
-    const result = await parseOccupiedRowsFromSheet(file, this.currentConfigs, this.currentConfig.diModuleSize);
+  parseOldIOSheet(workbook: XLSX.WorkBook, fileName: string): ParseOldIOResult {
+    const result = parseOccupiedRowsFromSheet(workbook, fileName, this.currentConfigs, this.currentConfig.diModuleSize);
     this.parsedConfig = result.parsedConfig;
     return result;
   }

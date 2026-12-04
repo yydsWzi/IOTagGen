@@ -5,6 +5,7 @@
  */
 
 import { useState, useMemo, useCallback } from 'react';
+import { SessionPanel } from '../components/SessionPanel';
 import { Wrench, HardDrive, Zap, ArrowRight, ShieldCheck, Gauge, Thermometer, Table, Cpu, Binary, MonitorCog, Calculator } from 'lucide-react';
 import { ModbusCRC16 } from '../components/tools/ModbusCRC16';
 import { PressureConverter } from '../components/tools/PressureConverter';
@@ -473,8 +474,8 @@ const TOOL_TABS = [...PRIMARY_TOOL_TABS, ...SECONDARY_TOOL_TABS];
 export const EngineerToolsPage = () => {
   const [activeTool, setActiveTool] = useState<ToolId>('signal');
 
-  const renderTool = () => {
-    switch (activeTool) {
+  const renderTool = (id: ToolId) => {
+    switch (id) {
       case 'data-size':
         return <DataSizeConverter />;
       case 'radix':
@@ -565,7 +566,9 @@ export const EngineerToolsPage = () => {
           {(() => { const Icon = activeTab.icon; return <Icon className="text-orange-400" size={20} />; })()}
           <h2 className="text-white font-semibold text-base">{activeTab.label}</h2>
         </div>
-        {renderTool()}
+        {TOOL_TABS.map(({ id }) => (
+          <SessionPanel key={id} active={activeTool === id}>{renderTool(id)}</SessionPanel>
+        ))}
       </div>
     </div>
   );
