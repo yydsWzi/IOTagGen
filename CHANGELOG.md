@@ -4,7 +4,9 @@
 
 开发中的用户可见改动记录在这里，随对应版本发布。
 
-## v1.8.0
+## v1.8.0（2026-12-04）
+
+提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.8.0)
 
 - 完成信号拉线表导出，支持分组样表修订回导、按盘柜生成成品及详细日志。
 
