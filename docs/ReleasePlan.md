@@ -42,3 +42,5 @@
 需要保留原目录产物时，可使用独立输出目录，交付时给出实际文件路径。v1.7.0 采用了独立目录，本地可直接运行 `dist/release-v1.7.0/publish/PLC IO工具 1.7.0.exe`，同目录的 `PLC IO工具 Setup 1.7.0.exe` 用于安装。
 
 v1.8.0 的正式产物位于 `dist/release-v1.8.0/windows/`。其中 `PLC IO工具 1.8.0.exe` 是便携版，`PLC IO工具 Setup 1.8.0.exe` 是安装版。
+
+v1.9.0 的正式产物位于 `dist/release-v1.9.0/windows/`。其中 `PLC IO工具 1.9.0.exe` 是便携版，`PLC IO工具 Setup 1.9.0.exe` 是安装版。

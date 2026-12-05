@@ -4,7 +4,9 @@
 
 开发中的用户可见改动记录在这里，随对应版本发布。
 
-## v1.9.0
+## v1.9.0（2026-12-05）
+
+提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.9.0)
 
 - 自定义点位弹窗可直接新增 DI、DO、AI、AO 点位。保存点位内容变更后，同步更新点数并将配置名称显示为「自定义」。
 
