@@ -6,7 +6,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
-import { X, Trash2, Table2 } from 'lucide-react';
+import { X, Trash2, Table2, GripVertical } from 'lucide-react';
 import { HotTable } from '@handsontable/react';
 import { registerAllModules } from 'handsontable/registry';
 import { CustomDevicePoint } from '../types';
@@ -22,11 +22,11 @@ interface CustomDevicePointsModalProps {
   aoPoints: number;
   existingCustomPoints?: CustomDevicePoint[];
   onSave?: (points: CustomDevicePoint[]) => void;
-  readOnlyTitle?: string;
   onCancel: () => void;
 }
 
 type IOType = 'DI' | 'DO' | 'AI' | 'AO';
+const IO_TYPES: IOType[] = ['DI', 'DO', 'AI', 'AO'];
 
 /** 每行点位在内部列表中的唯一标识 */
 interface PointEntry {
@@ -54,10 +54,9 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
   existingCustomPoints,
   onSave,
   onCancel,
-  readOnlyTitle,
 }) => {
   const titleId = useId();
-  const readOnly = readOnlyTitle !== undefined;
+  const [dragged, setDragged] = useState<PointEntry | null>(null);
   const [pointEntries, setPointEntries] = useState<PointEntry[]>([]);
   const [isExcelMode, setIsExcelMode] = useState(false);
   const [excelData, setExcelData] = useState<(string | null)[][]>([]);
@@ -81,9 +80,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
     };
 
     const entries: PointEntry[] = [];
-    const types: IOType[] = ['DI', 'DO', 'AI', 'AO'];
-
-    for (const type of types) {
+    for (const type of IO_TYPES) {
       const count = counts[type];
       for (let i = 0; i < count; i++) {
         let tagName = '';
@@ -235,10 +232,33 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
 
   const totalPoints = pointEntries.length;
 
+  const addPoint = (ioType: IOType) => {
+    const id = `${ioType}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setPointEntries(previous => {
+      const index = previous.filter(point => point.ioType === ioType).length + 1;
+      const next = [...previous];
+      const nextGroup = next.findIndex(point => IO_TYPES.indexOf(point.ioType) > IO_TYPES.indexOf(ioType));
+      next.splice(nextGroup < 0 ? next.length : nextGroup, 0, { id, ioType, index, tagName: '', comment: '', isNC: false });
+      return next;
+    });
+  };
+
+  const movePoint = (target: PointEntry) => {
+    if (!dragged || dragged.ioType !== target.ioType || dragged.id === target.id) return;
+    const next = [...pointEntries];
+    const from = next.findIndex(point => point.id === dragged.id);
+    const to = next.findIndex(point => point.id === target.id);
+    next.splice(to, 0, next.splice(from, 1)[0]);
+    let index = 0;
+    setPointEntries(next.map(point => point.ioType === target.ioType ? { ...point, index: ++index } : point));
+    setDragged(null);
+  };
+
   // 判断是否所有字段都已填写（用于保存按钮的 disabled 状态）
   const isAllFilled = pointEntries.every(
     entry => entry.tagName.trim() !== '' && entry.comment.trim() !== ''
   );
+  const canSave = totalPoints > 0 && isAllFilled;
 
   // 保存操作
   const handleSave = () => {
@@ -252,7 +272,6 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
   };
 
   if (!isOpen) return null;
-  if (!readOnly && totalPoints === 0) return null;
 
   // 按 IO 类型分组显示
   const typeGroups = [
@@ -266,14 +285,14 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center px-4 z-50">
       <div role="dialog" aria-modal="true" aria-labelledby={titleId}
         onKeyDown={event => {
-          if (readOnly && event.key === 'Escape') onCancel();
+          if (event.key === 'Escape') onCancel();
         }}
         className="bg-gray-800 rounded-lg p-5 w-full max-w-[620px] max-h-[90vh] overflow-y-auto">
         {/* 标题栏 */}
         <div className="flex justify-between items-center mb-4">
-          <h2 id={titleId} className="text-lg font-semibold text-white">{readOnlyTitle ?? '自定义点位配置'}</h2>
+          <h2 id={titleId} className="text-lg font-semibold text-white">自定义点位配置</h2>
           <div className="flex items-center gap-2">
-            {!readOnly && <button
+            {totalPoints > 0 && <button
               onClick={() => setIsExcelMode(prev => !prev)}
               className={`flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium transition-colors ${
                 isExcelMode
@@ -285,7 +304,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
               <Table2 className="w-3.5 h-3.5" />
               {isExcelMode ? '退出 Excel 模式' : 'Excel 模式'}
             </button>}
-            <button type="button" autoFocus={readOnly} aria-label="关闭" onClick={onCancel} className="text-gray-400 hover:text-white">
+            <button type="button" autoFocus aria-label="关闭" onClick={onCancel} className="text-gray-400 hover:text-white">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -322,21 +341,34 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
           )}
         </div>
 
+        {!isExcelMode && (
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <span className="text-xs text-gray-400">新增点位</span>
+            {IO_TYPES.map(type => (
+              <button key={type} type="button" onClick={() => addPoint(type)} aria-label={`新增 ${type} 点位`}
+                className="rounded bg-gray-700 px-2 py-1 text-xs text-white hover:bg-gray-600">
+                + {type}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* 提示信息 */}
-        {!readOnly && <div className="mb-3 px-3 py-1.5 bg-gray-700 rounded text-xs text-gray-400">
+        {totalPoints > 0 && <div className="mb-3 px-3 py-1.5 bg-gray-700 rounded text-xs text-gray-400">
           {isExcelMode ? (
             <p>Excel 模式：可直接从 Excel 复制五列数据（序号、类型、点位名称、点位注释、NC）后粘贴到下方表格，点击「应用」写入。</p>
           ) : (
             <>
               <p>支持从 Excel 复制多行数据后粘贴到下方表格；删除点位后总数会同步更新。</p>
+              <p>拖动序号可调整同类型点位的 IO 生成顺序。</p>
               <p>导出时将自动添加设备名称和下划线前缀（如：设备名_点位名称），此处只需填写点位本身的名称，不带下划线。</p>
             </>
           )}
         </div>}
 
-        {readOnly && totalPoints === 0 ? (
-          <p className="text-sm text-gray-400">当前配置没有此类型的点位。</p>
-        ) : isExcelMode && !readOnly ? (
+        {totalPoints === 0 ? (
+          <p className="text-sm text-gray-400">当前设备没有配置点位，请先选择要新增的点位类型。</p>
+        ) : isExcelMode ? (
           <div className="mb-3">
             <HotTable
               ref={hotTableRef}
@@ -393,8 +425,8 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
             <div className="grid gap-2 mb-2 px-1" style={{ gridTemplateColumns: '44px 32px 1fr 1fr 40px 32px' }}>
               <span className="text-xs text-gray-500">类型</span>
               <span className="text-xs text-gray-500 text-center">序号</span>
-              <span className="text-xs text-gray-500">点位名称{readOnly ? '' : ' *'}</span>
-              <span className="text-xs text-gray-500">点位注释{readOnly ? '' : ' *'}</span>
+              <span className="text-xs text-gray-500">点位名称 *</span>
+              <span className="text-xs text-gray-500">点位注释 *</span>
               <span className="text-xs text-gray-500 text-center">NC</span>
               <span className="text-xs text-gray-500 text-center"></span>
             </div>
@@ -418,6 +450,18 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
               return (
                 <div
                   key={entry.id}
+                  onDragOver={event => {
+                    if (dragged?.ioType === entry.ioType) {
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                    }
+                  }}
+                  onDrop={event => {
+                    if (dragged?.ioType === entry.ioType) {
+                      event.preventDefault();
+                      movePoint(entry);
+                    }
+                  }}
                   className="grid gap-2 mb-1.5 px-1 items-center"
                   style={{ gridTemplateColumns: '44px 32px 1fr 1fr 40px 32px' }}
                 >
@@ -429,12 +473,22 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
                   </div>
 
                   {/* 序号 */}
-                  <div className="flex items-center justify-center">
-                    <span className="text-xs text-gray-300">{entry.index}</span>
+                  <div className="flex items-center justify-center gap-0.5 text-xs text-gray-300 select-none cursor-grab"
+                    draggable={group.entries.length > 1}
+                    title="拖动调整同类型点位顺序"
+                    onDragStart={event => {
+                      event.dataTransfer.setData('text/plain', entry.id);
+                      event.dataTransfer.effectAllowed = 'move';
+                      setDragged(entry);
+                    }}
+                    onDragEnd={() => setDragged(null)}
+                  >
+                    {group.entries.length > 1 && <GripVertical className="w-3 h-3" />}
+                    {entry.index}
                   </div>
 
                   {/* 点位名称输入 */}
-                  {readOnly ? <span className="min-w-0 break-words px-2 text-xs text-white">{entry.tagName || '—'}</span> : <input
+                  <input
                     type="text"
                     value={entry.tagName}
                     onChange={(e) => updateField(entry.id, 'tagName', e.target.value)}
@@ -445,10 +499,10 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
                         : 'border-gray-600 focus:border-orange-500'
                     }`}
                     placeholder="点位名称"
-                  />}
+                  />
 
                   {/* 点位注释输入 */}
-                  {readOnly ? <span className="min-w-0 whitespace-pre-wrap break-words px-2 text-xs text-gray-200">{entry.comment || '—'}</span> : <input
+                  <input
                     type="text"
                     value={entry.comment}
                     onChange={(e) => updateField(entry.id, 'comment', e.target.value)}
@@ -459,13 +513,11 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
                         : 'border-gray-600 focus:border-orange-500'
                     }`}
                     placeholder="点位注释"
-                  />}
+                  />
 
                   {/* NC触点勾选（仅DO点位） */}
                   <div className="flex items-center justify-center">
-                    {readOnly ? (
-                      <span className="text-xs text-gray-400">{entry.ioType === 'DO' ? (entry.isNC ? '是' : '否') : '—'}</span>
-                    ) : entry.ioType === 'DO' ? (
+                    {entry.ioType === 'DO' ? (
                       <input
                         type="checkbox"
                         checked={entry.isNC}
@@ -479,15 +531,16 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
                   </div>
 
                   {/* 删除按钮 */}
-                  {!readOnly && <div className="flex items-center justify-center">
+                  <div className="flex items-center justify-center">
                     <button
                       onClick={() => removeEntry(entry.id)}
+                      disabled={totalPoints === 1}
                       className="p-1 text-gray-500 hover:text-red-400 hover:bg-gray-700 rounded transition-colors"
                       title="删除该点位"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  </div>}
+                  </div>
                 </div>
               );
             })}
@@ -502,9 +555,9 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
             onClick={onCancel}
             className="px-4 py-2 bg-gray-600 text-gray-300 rounded hover:bg-gray-500"
           >
-            {readOnly ? '关闭' : '取消'}
+            取消
           </button>
-          {!readOnly && (isExcelMode ? (
+          {isExcelMode ? (
             <button
               onClick={applyExcelData}
               className="px-4 py-2 bg-orange-500 text-white rounded hover:bg-orange-600"
@@ -514,16 +567,16 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
           ) : (
             <button
               onClick={handleSave}
-              disabled={!isAllFilled}
+              disabled={!canSave}
               className={`px-4 py-2 rounded ${
-                isAllFilled
+                canSave
                   ? 'bg-orange-500 text-white hover:bg-orange-600'
                   : 'bg-gray-600 text-gray-500 cursor-not-allowed'
               }`}
             >
               保存
             </button>
-          ))}
+          )}
         </div>
       </div>
     </div>

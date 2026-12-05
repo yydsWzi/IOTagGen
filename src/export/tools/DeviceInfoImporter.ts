@@ -779,7 +779,10 @@ export class DeviceInfoImporter {
       devices.forEach((device, index) => {
         if (needsEmoSeparation && normalizeDeviceTypeName(device.deviceType) === 'emo') {
           const emoConfig = findMatchingDeviceType(this.deviceTypes, 'EMO');
-          if (emoConfig && getImportedDeviceConfig(device, emoConfig).diPoints === 2) {
+          const points = emoConfig && this.getBaseDevicePoints(device, emoConfig);
+          if (points?.length === 2 && points[0].ioType === 'DI' && points[1].ioType === 'DI' &&
+            points[0].tagName === `${device.name}_NC` && points[1].tagName === `${device.name}_NO` &&
+            !getImportedDeviceConfig(device, emoConfig).customPoints?.length) {
             // 双触点 EMO：拆成 NC 设备和 NO 设备
             const ncDevice = {
               ...device,

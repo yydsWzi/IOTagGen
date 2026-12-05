@@ -392,6 +392,7 @@ export interface DeviceTypeConfig {
   extraAi?: ExtraPoint[];  // 额外AI点列表
   extraAo?: ExtraPoint[];  // 额外AO点列表
   customPoints?: CustomDevicePoint[];  // 自定义设备的点位配置
+  pointOrder?: Pick<CustomDevicePoint, 'ioType' | 'tagName'>[]; // 预设点位按类型和后缀排序
 }
 
 /**

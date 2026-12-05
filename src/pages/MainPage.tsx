@@ -464,7 +464,7 @@ const HelpPage = () => {
                   <div>
                     <h4 className="text-sm font-medium text-orange-400 mb-2">预设设备类型</h4>
                     <p className="text-gray-300 text-sm">系统提供19种预设设备类型，可直接使用或修改点位配置：</p>
-                    <p className="mt-2 text-gray-300 text-sm">点击设备行中 DI、DO、AI 或 AO 的数字，可查看该类点位的名称和注释。点数为 0 时会显示空列表提示。</p>
+                    <p className="mt-2 text-gray-300 text-sm">点击设备行中任一 DI、DO、AI 或 AO 数字，即可编辑全部点位，或用弹窗中的加号新增对应类型的点位。填写名称和注释并保存后，配置名称显示「自定义」。拖动序号可调整同类型点位的 IO 地址分配顺序。DET 内置预设默认将 A1 排在 A2 前。</p>
                     <div className="grid grid-cols-3 gap-2 text-xs mt-2">
                       <div className="flex items-center gap-2">
                         <span className="text-gray-400">Panel</span>

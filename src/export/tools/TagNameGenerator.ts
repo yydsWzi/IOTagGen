@@ -102,8 +102,8 @@ function generateDETPoints(deviceName: string, config: DeviceTypeConfig, cl: str
   ];
 
   const addStageAlarms = () => {
-    points.push({ tagName: `${deviceName}_A2`, comment: `${cl}_二段报警`, ioType: 'DI' });
     points.push({ tagName: `${deviceName}_A1`, comment: `${cl}_一段报警`, ioType: 'DI' });
+    points.push({ tagName: `${deviceName}_A2`, comment: `${cl}_二段报警`, ioType: 'DI' });
   };
   const addFault = () => points.push({ tagName: `${deviceName}_SF`, comment: `${cl}_故障报警`, ioType: 'DI' });
 
@@ -457,6 +457,21 @@ export function generateDevicePoints(deviceName: string, config: DeviceTypeConfi
     return generateCustomDevicePoints(deviceName, config, deviceComment);
   }
 
+  const points = generatePresetPoints(deviceName, config, deviceComment);
+  if (!config.pointOrder?.length) return points;
+  const rank = new Map(config.pointOrder.map((point, index) => [point.ioType + ':' + deviceName + '_' + point.tagName, index]));
+  const order = (point: GeneratedPoint) => rank.get(point.ioType + ':' + point.tagName) ?? rank.size;
+  const byType = new Map<GeneratedPoint['ioType'], GeneratedPoint[]>();
+  for (const point of points) {
+    const group = byType.get(point.ioType) ?? [];
+    group.push(point);
+    byType.set(point.ioType, group);
+  }
+  for (const group of byType.values()) group.sort((a, b) => order(a) - order(b)).reverse();
+  return points.map(point => byType.get(point.ioType)!.pop()!);
+}
+
+function generatePresetPoints(deviceName: string, config: DeviceTypeConfig, deviceComment?: string): GeneratedPoint[] {
   const cl = getCommentLabel(deviceName, deviceComment || '');
   const name = config.name;
 

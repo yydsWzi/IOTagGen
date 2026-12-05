@@ -31,5 +31,6 @@ export function applyDevicePreset(device: DeviceTypeConfig, preset: PresetPointC
     currentConfigType: preset.configType ?? device.currentConfigType,
     onlyPT: false,
     customPoints: undefined,
+    pointOrder: device.selectedPresetName && device.selectedPresetName !== preset.name ? undefined : device.pointOrder,
   };
 }

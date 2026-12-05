@@ -192,7 +192,7 @@ interface AddressCalculator {
 
 LAU 三种内置预设按顺序生成 DO 点位。绿灯独立为 G（绿灯）、Y（黄灯）、R（红灯）、BZ（蜂鸣）。红黄蜂鸣为 Y（黄灯）、R（红灯）、BZ（蜂鸣）。红蜂鸣合并为 Y（黄灯）、R_BZ（红灯&蜂鸣）。旧配置的预设名与点数一致时，点位详情和生成器使用内置定义。
 
-设备类型列表点击 DI、DO、AI、AO 点数时，使用 `generateDevicePoints` 读取当前设备配置，按所选 IO 类型过滤。点位详情复用 `CustomDevicePointsModal` 的只读视图。
+设备类型列表点击任一点数时，使用 `generateDevicePoints` 初始化 `CustomDevicePointsModal` 内全部 IO 类型的点位。弹窗可在任一类型末尾新增点位，包括当前为零点的类型。同类型点位可拖动序号调整顺序。点位内容变化后保存 `customPoints`、更新各类型点数并显示「自定义」。自定义点位按数组顺序生成，预设仅调整顺序时用 `pointOrder` 记录类型和点位后缀，继续由预设生成点位名称及注释。
 
 ```typescript
 interface DeviceTypeConfig {
@@ -238,7 +238,7 @@ interface DeviceTypeConfig {
 
 FAN → EEF、EQ → SEI、PAS → PA 和 GC、Mixer → Gas Cabinet 为内置兼容别名。读取旧版设备类型配置时补齐内置兼容别名并保留已有别名，设备信息导入按主类型分配点位与排序，IO 点位核对与信号接线按主类型匹配。
 
-DET 点位由 `TagNameGenerator.generateDETPoints()` 按 `selectedPresetName` 生成。除单模拟量、二段干接、一二段干接外，一二故障干接追加 `SF`（故障报警）。旧「预一二干接」和「预一二故障干接」分别迁移为「一二段干接」和「一二故障干接」。已有自定义点位继续使用。VMP 默认仅 PT（单 AI），设备列表显示「仅 PT」。
+DET 点位由 `TagNameGenerator.generateDETPoints()` 按 `selectedPresetName` 生成。包含两级报警的内置预设默认先生成 `A1`、再生成 `A2`，一二故障干接随后追加 `SF`（故障报警）。旧「预一二干接」和「预一二故障干接」分别迁移为「一二段干接」和「一二故障干接」。已有自定义点位继续使用。VMP 默认仅 PT（单 AI），设备列表显示「仅 PT」。
 
 ### 5.4 设备信息导入类型
 
@@ -675,7 +675,7 @@ IO 详情表结构（每盘柜一个 sheet，27 列）：
 点位名称生成（TagNameGenerator）：
 - 按设备类型分派生成函数（generateValveDevicePoints、generateEMOPoints 等）
 - 阀门设备根据配置类型（干接点/以太网）和 PT 模式生成不同点位
-- EMO 设备支持 NC/NO 双触点分配
+- EMO 默认按 NC/NO 双触点规则分配；修改点位或将 NO 拖到 NC 前时，按已保存的点位配置和顺序分配。
 
 IO 表解析（IOSheetParser）：
 - 解析已导出的 IO 详情 Excel，提取已占用行
