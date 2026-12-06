@@ -472,7 +472,7 @@ export const DeviceInfoImporter: React.FC<DeviceInfoImporterProps> = ({
           <div>
             <p className="text-gray-300 font-medium mb-1">基本导入</p>
             <p>● 点击"导入设备信息"选择Excel文件</p>
-            <p>● 导入前请确保设备类型和盘柜名称已在配置中定义</p>
+            <p>● 请确保表中填写的设备类型和所属盘柜已定义。预留盘柜可暂不分配设备。</p>
             <p>● 系统将自动验证数据并检测点位容量</p>
           </div>
           <div>

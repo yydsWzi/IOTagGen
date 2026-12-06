@@ -353,6 +353,7 @@ const HelpPage = () => {
                       <li>点击"导入设备信息"按钮，选择设备信息Excel文件</li>
                       <li>系统解析文件并在全部PLC中验证必填字段、设备类型和盘柜名称</li>
                       <li>盘柜名称采用标准化匹配：忽略大小写、连字符与下划线差异，例如 CS-GMS-TEST-RIO-PANEL-01 与 CS_GMS_TEST_RIO_PANEL_01 视为同一盘柜</li>
+                      <li>预留盘柜可暂不分配设备。设备点位表可只填写本次使用的盘柜，旧 IO 表缺少预留盘柜工作表时可正常导入。</li>
                       <li>验证通过后按盘柜所属PLC的模块配置和已占用点位检测容量，容量不足时禁止导出</li>
                       <li>溢出警告弹窗中盘柜名以大写显示，便于与现场命名核对</li>
                       <li>点击"生成IO表"导出包含全部PLC和设备信息的完整IO表Excel</li>
@@ -1303,7 +1304,7 @@ const HelpPage = () => {
                 <div className="space-y-3">
                   <details className="bg-gray-700 rounded-lg p-4">
                     <summary className="text-gray-300 font-medium cursor-pointer">如何配置CPU盘柜？</summary>
-                    <p className="text-gray-400 text-sm mt-2">在盘柜配置中勾选"仅CPU"选项，该盘柜将不生成IO表。</p>
+                    <p className="text-gray-400 text-sm mt-2">勾选「仅CPU」后，盘柜仍保存在 PLC 配置中。生成 IO 表和核对旧 IO 表的工作表时会跳过该盘柜。</p>
                   </details>
                   <details className="bg-gray-700 rounded-lg p-4">
                     <summary className="text-gray-300 font-medium cursor-pointer">什么是新电位组？</summary>

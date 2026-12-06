@@ -634,6 +634,7 @@ SheetConfig：
    - 未导入旧 IO 表时，按盘柜所属 PLC 的模块容量计算可用点数
    - 已导入旧 IO 表时，调用 DeviceInfoImporter.checkOldSheetOverflow()，按旧表各 IO 类型实际空余点位数校验新设备
 5. 盘柜名称匹配使用标准化规则：统一转小写，并将连字符替换为下划线、合并连续下划线，实现忽略大小写与连字符/下划线差异的容错匹配
+   设备点位表按每条记录填写的所属盘柜校验。旧 IO 工作表只从文件中的实际 Sheet 正向匹配当前配置，当前配置多出的盘柜可用于预留。
 6. 备注包含"非IO"的设备跳过点位分配，不写入 IO 详情表
 7. 如提供已有 IO 表数据（existingData），先通过 restoreExistingData 将旧数据回写到新模板
    - 旧数据按 IO 地址（J列）匹配定位，回写 O-T 列设备数据和 Feature 列（NC 标记）
@@ -689,7 +690,7 @@ IO 表解析（IOSheetParser）：
 
 IO新增多PLC配置恢复（ModuleConfigGenerator / ConfigFromIOPage）：
 1. `ModuleConfigGenerator.buildPlansForAllPLCs()` 按 `ParsedConfigFromSheet.plcs[]` 拆分旧点位、设备和盘柜，优先按PLC名称匹配现有配置，再按顺序匹配
-2. 每套PLC使用自己的从站类型、模块点数和Config槽位结构重建；ET200SP HA 的冗余 IM 槽位归一为 0、1，I/O 槽位从 2 起；匹配到的现有仅CPU盘柜保留，但不生成IO详情Sheet
+2. 每套PLC使用自己的从站类型、模块点数和Config槽位结构重建；ET200SP HA 的冗余 IM 槽位归一为 0、1，I/O 槽位从 2 起。匹配 PLC 中已有的仅 CPU 盘柜继续保存在配置中，旧表工作表匹配只检查参与 IO 的盘柜。
 3. `configStore.loadConfigs()` 校验全部盘柜名称全局唯一后，原子替换Zustand中的整套 `configs`，并将第一套PLC设为当前活动配置
 4. 旧表PLC数量与当前配置不同时，以旧表解析出的PLC集合为准；旧表外的PLC不会自动合并保留
 5. 导入新增设备后调用 `generateWorkbooksWithDeviceData()`，旧点位恢复、新点位分配、容量校验和最终导出均覆盖全部PLC

@@ -1,7 +1,7 @@
 {
   "name": "plc-io-tool",
   "private": true,
-  "version": "1.9.0",
+  "version": "1.9.1",
   "type": "commonjs",
   "main": "electron/main.js",
   "scripts": {
@@ -21,6 +21,7 @@
     },
     "files": [
       "electron/**/*",
+      "build/icon.ico",
       "dist/renderer/**/*"
     ],
     "win": {

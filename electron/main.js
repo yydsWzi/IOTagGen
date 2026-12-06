@@ -175,6 +175,10 @@ ipcMain.handle('openStep7Log', async (_event, category, requestedName) => {
   return true;
 });
 
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.example.plc-io-tool');
+}
+
 app.whenReady().then(createWindow);
 
 app.on('window-all-closed', () => {

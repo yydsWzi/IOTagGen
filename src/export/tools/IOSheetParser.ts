@@ -80,7 +80,6 @@ export interface IOSheetValidation {
     cabinetCount: number;        // 检测到的盘柜数量
     matchedCabinets: string[];  // 与当前配置匹配的盘柜
     unmatchedCabinets: string[];// 未匹配的盘柜（在Excel中但不在当前配置中）
-    missingCabinets: string[];  // 缺失的盘柜（在当前配置中但不在Excel中）
     totalOccupiedDI: number;    // 已占用DI点数
     totalOccupiedDO: number;
     totalOccupiedAI: number;
@@ -398,7 +397,6 @@ export function parseOccupiedRowsFromSheet(
 
   const matchedCabinets: string[] = [];
   const unmatchedCabinets: string[] = [];
-  const missingCabinets: string[] = [];
 
   let totalOccupiedDI = 0;
   let totalOccupiedDO = 0;
@@ -407,7 +405,7 @@ export function parseOccupiedRowsFromSheet(
 
   const configs = Array.isArray(config) ? config : [config];
   const configCabinetContexts = configs.flatMap((plcConfig) =>
-    plcConfig.cabinets.map((cabinet) => ({ plcConfig, cabinet }))
+    plcConfig.cabinets.filter((cabinet) => !cabinet.isCPUOnly).map((cabinet) => ({ plcConfig, cabinet }))
   );
   const configCabinetNames = configCabinetContexts.map(({ cabinet }) => normalizeCabinetName(cabinet.name));
 
@@ -650,18 +648,8 @@ export function parseOccupiedRowsFromSheet(
     }
   }
 
-  // 检查缺失的盘柜（配置中有但 Excel 中没有）
-  for (const { cabinet } of configCabinetContexts) {
-    if (!matchedCabinets.includes(cabinet.name)) {
-      missingCabinets.push(cabinet.name);
-    }
-  }
-
   const valid = errors.length === 0;
 
-  if (missingCabinets.length > 0) {
-    warnings.push(`以下盘柜在 Excel 中未找到: ${missingCabinets.join(', ')}`);
-  }
   if (unmatchedCabinets.length > 0) {
     warnings.push(`以下 Excel sheet 未匹配当前配置中的盘柜: ${unmatchedCabinets.join(', ')}`);
   }
@@ -674,7 +662,6 @@ export function parseOccupiedRowsFromSheet(
       cabinetCount: matchedCabinets.length,
       matchedCabinets,
       unmatchedCabinets,
-      missingCabinets,
       totalOccupiedDI,
       totalOccupiedDO,
       totalOccupiedAI,

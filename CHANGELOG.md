@@ -4,6 +4,11 @@
 
 开发中的用户可见改动记录在这里，随对应版本发布。
 
+## v1.9.1
+
+- 修正旧 IO 表盘柜匹配。当前配置中未在旧表出现的预留盘柜和仅 CPU 盘柜不再误报为缺失。
+- 将窗口图标纳入 Windows 应用包，并统一运行时与安装包的 Windows 应用标识。
+
 ## v1.9.0（2026-12-05）
 
 提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.9.0)
