@@ -44,3 +44,5 @@
 v1.8.0 的正式产物位于 `dist/release-v1.8.0/windows/`。其中 `PLC IO工具 1.8.0.exe` 是便携版，`PLC IO工具 Setup 1.8.0.exe` 是安装版。
 
 v1.9.0 的正式产物位于 `dist/release-v1.9.0/windows/`。其中 `PLC IO工具 1.9.0.exe` 是便携版，`PLC IO工具 Setup 1.9.0.exe` 是安装版。
+
+v1.9.1 的正式产物位于 `dist/release-v1.9.1/windows/`。其中 `PLC IO工具 1.9.1.exe` 是便携版，`PLC IO工具 Setup 1.9.1.exe` 是安装版。
