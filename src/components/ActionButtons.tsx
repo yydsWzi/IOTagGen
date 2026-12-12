@@ -98,7 +98,7 @@ export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab, onReset
         }
         break;
       case 'config-from-io':
-        if (confirm('确定要重置所有模块配置，并清除四个页面共享的 IO 表吗？')) {
+        if (confirm('确定要重置所有模块配置，并清除三个页面共享的 IO 表吗？')) {
           resetConfig();
           clearAll();
           clearIO();
@@ -107,8 +107,7 @@ export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab, onReset
         break;
       case 'signal-table':
       case 'plc-table':
-      case 'hmi-table':
-        if (confirm('确定要清除四个页面共享的 IO 表和依赖它的处理结果吗？')) {
+        if (confirm('确定要清除三个页面共享的 IO 表和依赖它的处理结果吗？')) {
           clearIO();
           onResetPage();
         }
@@ -334,7 +333,7 @@ export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab, onReset
   const hasData = configs.some((c: any) => c.cabinets && c.cabinets.some((cab: any) => cab.stations && cab.stations.length > 0));
 
   // 是否显示导出Excel和重置按钮（工程师工具、帮助、意见反馈页面不显示）
-  const showPageActions = !['tools', 'help', 'feedback', 'point-check', 'plc-table', 'hmi-table'].includes(activeTab);
+  const showPageActions = !['tools', 'help', 'feedback', 'point-check', 'plc-table'].includes(activeTab);
   const showReset = !['help', 'feedback'].includes(activeTab);
 
   // 导出Excel按钮文本

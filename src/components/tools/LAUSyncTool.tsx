@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { STEP7_BLOCKS, renumberStep7Call, renumberStep7Function } from './Step7BlockNumbers';
 import * as XLSX from 'xlsx-js-style';
 import {
   AlertCircle,
@@ -60,6 +61,8 @@ interface NetworkBlock {
   start: number;
   end: number;
   id: string;
+  callNumber?: number;
+  dbNumber?: number;
 }
 
 interface ProcessResult {
@@ -142,7 +145,11 @@ export function readCommunication(workbook: XLSX.WorkBook): Map<string, LauCommu
       const idCell = sheet[XLSX.utils.encode_cell({ r: row, c: 2 })];
       const tagCell = sheet[XLSX.utils.encode_cell({ r: row, c: 1 })];
       const rawId = getExcelCellString(idCell);
-      if (!LAU_ID_PATTERN.test(rawId)) continue;
+      if (!rawId) continue;
+      if (!LAU_ID_PATTERN.test(rawId)) {
+        if (/^LAU/i.test(rawId)) throw new Error(`${sheetName}!C${row + 1} 的 PLC-Tagname「${rawId}」格式错误，应为 LAU 加三位编号`);
+        continue;
+      }
       const id = rawId.toUpperCase();
       if (result.has(id)) throw new Error(`通讯点表 PLC-Tagname 重复：${id}`);
       const tag = getExcelCellString(tagCell);
@@ -291,9 +298,19 @@ function findNetworks(lines: string[]): NetworkBlock[] {
     let end = index + 1;
     while (end < lines.length && !/^NETWORK\s*$/i.test(lines[end].trim()) && !/^END_FUNCTION\s*$/i.test(lines[end].trim())) end++;
     const body = lines.slice(index, end).join('\n');
-    const call = body.match(/CALL\s+FC\s+201\s*\(([\s\S]*?)\);/i);
-    const id = call?.[1].match(/LAU\s*:=\s*DB\d+\.([A-Za-z0-9_]+)/i)?.[1]?.toUpperCase() || '';
-    blocks.push({ start: index, end, id });
+    const callHeader = body.match(/CALL\s+FC\s+(200|201)\b/i);
+    if (!callHeader) {
+      blocks.push({ start: index, end, id: '' });
+      index = end - 1;
+      continue;
+    }
+    const call = body.match(/CALL\s+FC\s+(200|201)\s*\(([\s\S]*?)\);/i);
+    if (!call) throw new Error(`源码第 ${index + 1} 行的 LAU CALL FC${callHeader[1]} 参数块不完整`);
+    const reference = call[2].match(/LAU\s*:=\s*DB(\d+)\.([A-Za-z0-9_]+)/i);
+    if (!reference || !LAU_ID_PATTERN.test(reference[2])) {
+      throw new Error(`源码第 ${index + 1} 行的 CALL FC${call[1]} 缺少有效的 LAU := DB号.LAU编号 参数`);
+    }
+    blocks.push({ start: index, end, id: reference[2].toUpperCase(), callNumber: Number(call[1]), dbNumber: Number(reference[1]) });
     index = end - 1;
   }
   return blocks;
@@ -303,7 +320,7 @@ export function getStructureAddress(id: string, signal: 'G' | 'BUZZER'): string 
   const number = Number(id.slice(3));
   const gTotalBits = (32 + (number - 1) * 18) * 8 + 6;
   const totalBits = signal === 'G' ? gTotalBits : gTotalBits + 12;
-  return `DB14.DBX${String(Math.floor(totalBits / 8)).padStart(5, ' ')}.${totalBits % 8}`;
+  return `DB${STEP7_BLOCKS.lau.db}.DBX${String(Math.floor(totalBits / 8)).padStart(5, ' ')}.${totalBits % 8}`;
 }
 
 function replaceOutputParameter(block: string, id: string, signal: LauOutputSignal, address: string): string {
@@ -341,7 +358,8 @@ function updateNetwork(
 
   const lauPattern = /(LAU\s*:=\s*)DB\d+\.[A-Za-z0-9_]+(\s*\);)/i;
   if (!lauPattern.test(updated)) throw new Error(`${id} 网络缺少 LAU := DBx.LAUxxx 参数`);
-  return updated.replace(lauPattern, `$1DB14.${id}$2`);
+  return renumberStep7Call(updated, STEP7_BLOCKS.lau.inner, STEP7_BLOCKS.lau.legacyInner)
+    .replace(lauPattern, (_match, prefix, suffix) => `${prefix}DB${STEP7_BLOCKS.lau.db}.${id}${suffix}`);
 }
 
 export function processSource(
@@ -357,9 +375,11 @@ export function processSource(
     || lines.filter((line) => /^\s*END_FUNCTION\s*$/i.test(line)).length !== 1) {
     throw new Error('STL 源文件必须且只能包含一个 BEGIN 和一个 END_FUNCTION');
   }
+  const outerFunctions = lines.filter((line) => /^\s*FUNCTION\s+FC\s+\d+\s*:/i.test(line));
+  if (outerFunctions.length !== 1) throw new Error('LAU 源码必须且只能包含一个外层 FUNCTION FC');
   const networks = findNetworks(lines);
   const lauNetworks = networks.filter((network) => LAU_ID_PATTERN.test(network.id));
-  if (!lauNetworks.length) throw new Error('STL 源文件中未找到包含 CALL FC 201 和 LAU := DBx.LAUxxx 的网络');
+  if (!lauNetworks.length) throw new Error('STL 源文件中未找到包含 CALL FC 200（或旧 FC 201）和 LAU := DBx.LAUxxx 的网络');
 
   const duplicateIds = lauNetworks.map((network) => network.id).filter((id, index, all) => all.indexOf(id) !== index);
   if (duplicateIds.length) throw new Error(`STL 源文件 LAU 网络重复：${[...new Set(duplicateIds)].join('、')}`);
@@ -400,8 +420,19 @@ export function processSource(
   }
   output.push(...lines.slice(networks[networks.length - 1].end));
 
+  const rendered = renumberStep7Function(output.join(newline), STEP7_BLOCKS.lau.outer);
+  if (!new RegExp(`^\\s*FUNCTION\\s+FC\\s+${STEP7_BLOCKS.lau.outer}\\s*:`, 'im').test(rendered)) {
+    throw new Error(`LAU 输出外层编号必须为 FC${STEP7_BLOCKS.lau.outer}`);
+  }
+  for (const network of findNetworks(rendered.split(/\r?\n/))) {
+    if (!LAU_ID_PATTERN.test(network.id)) continue;
+    if (network.callNumber !== STEP7_BLOCKS.lau.inner || network.dbNumber !== STEP7_BLOCKS.lau.db) {
+      throw new Error(`${network.id} 输出编号不一致：要求 CALL FC${STEP7_BLOCKS.lau.inner} 和 DB${STEP7_BLOCKS.lau.db} 结构体引用`);
+    }
+  }
+
   return {
-    text: output.join(newline),
+    text: rendered,
     warnings: [],
     updated: updatedCount,
     added: addedCount,

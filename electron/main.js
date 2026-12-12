@@ -142,6 +142,7 @@ const step7LogCategories = new Set(['db-io', 'db-det', 'db-udt', 'fc-det', 'fc-e
 function getToolLogLocation(category) {
   const root = path.join(app.getPath('userData'), 'logs');
   if (category === 'signal-cable') return { directory: path.join(root, category), prefix: 'SIGNAL_CABLE_' };
+  if (category === 'io-reserve') return { directory: path.join(root, category), prefix: 'IO_RESERVE_' };
   if (!step7LogCategories.has(category)) throw new Error('日志类别无效');
   return { directory: path.join(root, 'step7', category), prefix: `STEP7_${category}_` };
 }

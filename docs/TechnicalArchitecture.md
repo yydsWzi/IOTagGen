@@ -10,8 +10,7 @@ flowchart TD
         A1[模块配置 ConfigPage]
         A2[IO详情表 IOTablePage]
         A3[信号拉线表 SignalTablePage]
-        A4[PLC点位对照表 PLCPointTablePage]
-        A5[HMI点表 HMITablePage]
+        A4[STEP7通讯点表 Step7CommunicationTablePage]
         A6[电力拉线表 PowerCablePage]
         A7[点位核对 PointCheckPage]
         A8[工程师小工具 EngineerToolsPage]
@@ -71,15 +70,14 @@ flowchart TD
 
 主页面和工程师工具的各级导航使用 `SessionPanel`。首次访问时挂载，离开时隐藏，组件继续持有导入文件、输入和结果。页眉通过页面实例键重置当前页，IO 新增和电力拉线表继续调用既有的清理逻辑。工具菜单等附加浮层遵循所属面板的可见状态。临时工作数据存于当前渲染进程内存，配置文件导入在当前进程重新加载配置数据。
 
-`SharedIOProvider` 在页面实例外持有源文件、恢复删除线样式后的工作簿及解析出的 IO 点位。四个共享页面使用同一导入控件和同一来源。信号拉线用共享点位处理接线，IO新增在页面激活时从共享工作簿按原有契约解析 Config、占用和模块结构。换表或清除后根据源文件身份作废派生状态，解析失败保留上次成功的来源。
+`SharedIOProvider` 在页面实例外持有源文件、恢复删除线样式后的工作簿及解析出的 IO 点位。三个共享页面使用同一导入控件和同一来源。信号拉线用共享点位处理接线，IO新增在页面激活时从共享工作簿按原有契约解析 Config、占用和模块结构。换表或清除后根据源文件身份作废派生状态，解析失败保留上次成功的来源。
 
 | Route | 页面组件 | 功能说明 |
 |-------|----------|----------|
 | /#config | ConfigPage | PLC 模块配置（盘柜/站点/槽位/地址） |
 | /#io-table | IOTablePage | IO 详情表预览与导出（含设备信息导入） |
 | signal-table | SignalTablePage | 接线配置、共享 IO 详情、样表和成品 Excel |
-| /#plc-table | FeaturePage | 共享 IO 表导入，PLC 点位对照表生成待开发 |
-| /#hmi-table | FeaturePage | 共享 IO 表导入，HMI 点表生成待开发 |
+| /#plc-table | Step7CommunicationTablePage | 共享 IO 表导入，STEP7通讯点表生成待开发 |
 | /#power-cable | PowerCablePage | 电力拉线表导入/校验/导出 |
 | /#point-check | PointCheckPage | 以设备点位表为基准，先正向核对 IO 并按 Sheet/行记录命中源行，再反向识别 IO 多余项（排除 Panel），同时核对“所属盘柜”与 IO Sheet；非IO基准设备仅用于 PLC 通讯回退匹配，通讯独有项标记为多余。跨表标识符统一执行 `-`/`_` 等价及空白字符清理，盘柜沿用项目标准化规则；结果按阶段使用全宽只读 Handsontable，来源采用 Sheet/J地址或通讯Sheet/结构体名拼接，支持表头筛选、多列排序、区域选择与原生复制 |
 | /#tools | EngineerToolsPage | 工程师小工具（第一行包含通用换算、ASCII码转换和表格共八个等宽工具，第二行依次为410-5H PO计算、InTouch工具和STEP7工具，两行共用八列网格对齐；STEP7工具含DB、FC和自动组态；SIDIR导入阶段将空ConnectionResource归一化为3） |
@@ -192,7 +190,7 @@ interface AddressCalculator {
 
 LAU 三种内置预设按顺序生成 DO 点位。绿灯独立为 G（绿灯）、Y（黄灯）、R（红灯）、BZ（蜂鸣）。红黄蜂鸣为 Y（黄灯）、R（红灯）、BZ（蜂鸣）。红蜂鸣合并为 Y（黄灯）、R_BZ（红灯&蜂鸣）。旧配置的预设名与点数一致时，点位详情和生成器使用内置定义。
 
-设备类型列表点击任一点数时，使用 `generateDevicePoints` 初始化 `CustomDevicePointsModal` 内全部 IO 类型的点位。弹窗可在任一类型末尾新增点位，包括当前为零点的类型。同类型点位可拖动序号调整顺序。点位内容变化后保存 `customPoints`、更新各类型点数并显示「自定义」。自定义点位按数组顺序生成，预设仅调整顺序时用 `pointOrder` 记录类型和点位后缀，继续由预设生成点位名称及注释。
+设备类型列表点击任一点数时，使用 `generateDevicePoints` 初始化 `CustomDevicePointsModal` 内全部 IO 类型的点位。弹窗可在任一类型末尾新增点位，包括当前为零点的类型。同类型点位可拖动序号调整顺序。点位内容变化后保存 `customPoints`、更新各类型点数并显示「自定义」。自定义点位按数组顺序生成，预设仅调整顺序时用 `pointOrder` 记录类型和点位后缀，继续由预设生成点位名称及注释。 自定义点位 Excel 模式支持最大化和还原，尺寸切换时保留未应用的编辑。
 
 ```typescript
 interface DeviceTypeConfig {
@@ -672,6 +670,7 @@ IO 详情表结构（每盘柜一个 sheet，27 列）：
 5. OverflowCheckResult 检测点位溢出
 6. 按设备类型配置顺序写入，优先级映射包含别名（GC/GR/BSGS/BSGR → Gas Cabinet）；同一盘柜内同类型设备按设备点位表原始行顺序写入
 7. 多PLC含设备导出要求全部盘柜（包括仅CPU盘柜）名称标准化后全局唯一，否则中止生成
+8. 设备名称写入 IO 详情表 R 列作为 Equipment ID。同一设备名称归属于多个设备类型时中止导入并列出来源行；TEST 与 LAU、EMO_NC/EMO_NO 与 EMO 是允许的派生组合，其他组合均视为数据错误。
 
 点位名称生成（TagNameGenerator）：
 - 按设备类型分派生成函数（generateValveDevicePoints、generateEMOPoints 等）
@@ -694,17 +693,37 @@ IO新增多PLC配置恢复（ModuleConfigGenerator / ConfigFromIOPage）：
 3. `configStore.loadConfigs()` 校验全部盘柜名称全局唯一后，原子替换Zustand中的整套 `configs`，并将第一套PLC设为当前活动配置
 4. 旧表PLC数量与当前配置不同时，以旧表解析出的PLC集合为准；旧表外的PLC不会自动合并保留
 5. 导入新增设备后调用 `generateWorkbooksWithDeviceData()`，旧点位恢复、新点位分配、容量校验和最终导出均覆盖全部PLC
+6. IO 详情与 IO 新增共用 `checkIOReserve`，在完成旧点位恢复、新点位和 Panel 点位写入后、保存前检查成品工作簿。按工作表中的有效 IO 行计总量，O:T 任一非空计占用，已保留的删除线点位也计占用。仅 CPU 盘柜和零容量类型跳过。按剩余点数除以总点数与阈值比较，等于阈值即触发，中止优先。设置在当前会话共享，盘柜覆盖以 ID 关联，诊断写入 IO_RESERVE TXT。
+7. 预留详情使用 Handsontable，每个盘柜一行，盘柜名称列只读。表格按容器实测高度调整，最大化时填充弹窗剩余空间，尺寸切换时复用同一编辑草稿。按表格位置复制粘贴阈值，保存时校验每个类型的警告与中止值。两格均为空时移除该类型的覆盖设置。
 ```
 
 ### 8.7.1 点位核对流程
 
 ```
+
+### 8.7.2 STEP7 通讯点表生成
+
+`Step7CommunicationTablePage` 使用共享 IO-List，并由 `Step7CommunicationTable.ts` 负责模板复制与设备结构体分配。
+
+- 生成前选择 400H/STEP7 或 1500H/TIA 模板，再选择一套 PLC。IO-List 中识别出的 AB PLC 直接拒绝生成。
+- 400H 基础 Sheet 为 `CPU`、`DP`、`Sation_FLT`、`全局变量`。1500H 基础 Sheet 为 `CPU及从站` 和从 400H 模板复制的 `全局变量`。
+- 设备 Sheet 按模板契约动态查找 `IO-LIST-Tagname`、`PLC-Tagname` 和结构体编号行。普通设备按 R 列 Equipment ID 合并，GE 按每个有效 DO 的 O 列 TagName-SCADA 生成。
+- PT/HT/TT、PT 及当前设备配置为干接点的 VDB/VDP/VMB/VMP 归入 PT_TT。容量允许时统一使用 DB171 的一个 Sheet，设备按 `deviceTypes` 配置顺序、PLC 盘柜顺序和 IO-List 行顺序排列。容量不足时按 VDB/VDP/VMB、VMP、PT/HT/TT 三组依次分配 PT/TT 预留 DB，并在组内按一个 DB 的模板容量继续扩展。
+- PT_TT 的结构体数量以有效 AI 点位计数。除 EQ、DET、DET_O2 外，每个有效 AI 点位独占一个结构体，通讯表 B 列写入该点的 `TagName-SCADA`，同一设备的多个 AI 点位以各自属性点位区分并分别占用结构体。
+- DET_O2 识别兼容现有 IO 详情表的 `Equipment=DET` 写法。Equipment ID 或 TagName-SCADA 含独立 `_O2_` 段时归入 DET_O2，按 Equipment ID 合并后写入 `DET_O2_01`；普通 DET 写入 `DET01` 起始 Sheet。`O2` 仅按独立分隔字段识别，不会把 `SO2` 等气体名称误判为氧气 DET。
+- 由于名称识别存在误判可能，STEP7 通讯点表生成前显示 O2 DET 候选确认弹窗。候选按来源 Sheet 和行号列出并显示总数，用户取消勾选的候选通过临时排除键回到普通 DET 池；确认后才执行工作簿生成。
+- 每种已支持设备类型至少保留一张模板 Sheet。模板容量不足时按设备类型允许 DB 号段克隆 Sheet，并保留公式、样式、合并、列宽和行高。
+- 下载前将生成工作簿的业务数据按单元格合并回模板原始 XLSX 的对应工作表 XML。模板中未被 XLSX 写出器输出的空白样式单元格也会恢复，因此合并区域、联动列和功能列的边框不会断开。模板的单元格样式索引、字体、填充、边框、公式、合并、行列属性、工作表视图、扩展 XML 和 `<sheetPr><tabColor>` 均随模板保留；1500H 的 CPU 及从站样式表与 400H 设备样式表合并时同步保留全部样式资源。
+- 未知设备类型一次性列出，页面可统一归类到已有设备类别或统一跳过。设备类型一致性冲突仍按共享校验规则中止。
+- STEP7 通讯点表文件名从共享 IO 文件名提取 GMS/GDS 前的项目关键字，从 PLC 名称提取 GMS/GDS 及其后续编号，以 PLC 中的关键词为准，所有片段使用下划线连接，末尾追加 `通讯点表_YYYYMMDD_HHmm.xlsx`。
+- 1500H `CPU及从站` 回写时除单元格样式外，还将模板 `<col style>` 和 `<row s>` 的 TIA 样式编号转换为合并样式表编号，保留列级默认格式、行级格式和边框。
 PointCheckPage 数据流：
 1. parseBaseline 保留全部有效设备行及原始备注，并通过 nonIo 标志区分备注为“非IO”的设备；非IO行不进入IO阶段
 2. parseIo 遍历业务Sheet，按O:R删除线规则过滤取消点位，并保留Sheet名称、1-based源行号和标准契约 J 列 IO 绝对地址
+   - 先按 Equipment ID 检查设备类型一致性。同一 Equipment ID 归属于多个设备类型时列为“设备类型不一致”并阻止 PLC 阶段；TEST 与 LAU、EMO_NC/EMO_NO 与 EMO 按派生规则兼容。
 3. ioSummary 先按设备类型与设备名称执行正向核对；备注解析直接复用 DeviceInfoImporter 的“带测试按钮”“带扩充口气动阀”和“[X]进[Y]出”规则，其中 LAU 派生的 TEST 行按原 LAU 归集；凡进入匹配集合的IO行，其 Sheet+行号写入 matchedIoRows
 4. 正向核对全部结束后再反向遍历IO；有R值、非Panel且不在matchedIoRows中的源行标记为extra，空R沿用missing且不重复报告
-5. IO的missing、duplicate、extra、cabinetMismatch任一非零都会阻止PLC阶段
+5. IO的missing、duplicate、extra、cabinetMismatch、typeMismatch任一非零都会阻止PLC阶段
 6. plcSummary 先建立正向 B→IO O、B→IO R、B→非IO设备名称三层匹配；均未找到的通讯行标记为extra，唯一非IO匹配可通过，重复非IO名称标记为duplicate
 7. parsePlc 在每个通讯 Sheet 的标题行动态查找 `IO-LIST-Tagname` 和 `PLC-Tagname` 列；保留该点位行 PLC-Tagname 原值、来源行号和 IO-LIST 点位，不假定 PLC-Tagname 固定为 C/E 列。PLC结果的结构体来源直接使用该行 PLC-Tagname，不使用 Sheet 首行标题代替
 8. plcSummary 再逐条反向检查普通 IO 源行，先以 R→PLC B，未找到时再以 O→PLC B；`Panel` 与 `Power` 盘柜点位跳过，两次均失败的普通 IO 行标记为extra，并在结果中保留 io-to-plc 方向、IO J 地址、Q/R/O源值以及命中的通讯来源。来源统一拼接：PLC→IO 为 `通讯Sheet｜该点位行PLC-Tagname`，IO→PLC 为 `IO盘柜Sheet｜J列IO地址`。PLC正向索引同样不收录Panel/Power IO行；若通讯B只对应盘柜点位，则作为已忽略项处理
@@ -731,6 +750,8 @@ PointCheckPage 数据流：
 芯数计算复用 `generateDevicePoints`，阀门点数按实际阀数、通讯方式和附加点位派生。DI 与 DO 分别配置公共端，各自按「点数 × 2」或启用公共端后的「点数 + 1」计算。VDB、VDP、VMB 默认开启 DI、关闭 DO。LAU 默认使用一根 24V 加各路输出。黄灯存在且绿灯没有独立 DO 时，再计一芯连接黄灯继电器的常闭触点。AI 接法可按点位后缀配置，AO 每点两芯且必须屏蔽。纯 DI/DO 使用 KVVR。按信号分缆时，同一设备的多支 PT 与其他需屏蔽的线芯可以合用一根多芯 KVVRP。芯数使用实际需求，不按采购档位取整、预加备用芯或按芯数自动拆缆。接线参数以 `signalCableSizingConfig` 保存在本机。导入旧共享开关时，VDB、VDP、VMB、LAU 套用现行公共端默认值，其他设备将旧值分别应用到 DI 和 DO。 [线型计算对照](./SignalCableSizing.md)
 
 #### 信号拉线表设计约定
+
+网页下载和桌面保存使用同一成品默认文件名。根据当前共享 IO 表的文件名替换 `IO_List`，以本地时间更新末尾的 `YYYYMMDD_HHmm`，缺少表名标记或时间戳时补齐，文件扩展名为 `.xlsx`。
 
 网页端、桌面端和全量示例通过同一个 XLSX 写入函数导出。在工作簿 XML 中启用自动计算和打开时完整重算，公式及缓存结果中的换行写成 Excel 使用的 XML 字符引用。
 
@@ -886,6 +907,7 @@ IO注释同步：
 - Excel以cellStyles和bookFiles模式读取，并通过restoreImportedStrikethrough恢复导入文件中的字体删除线
 
 DET/UDT注释写入：
+- `Step7BlockNumbers.ts` 统一维护设备类型允许的 DB 号段和连续扩展校验。对迁移后的源码、通讯表实际 DB 和补齐结果校验类型号段。确认和执行整块扩展时重新校验起始号、连续容量及源码占用。
 - DET通讯Sheet按B:E判断，UDT通讯Sheet按B:D判断；范围内任一单元格带删除线时将该PLC-Tagname映射为空注释
 - DET严格校验B2=IO-LIST-Tagname、E2=PLC-Tagname；UDT严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname
 - DET使用E/F列、UDT使用C/D列确定结构体名称及实际DB；源码中对应已有DB数量不足时，从同结构模板复制缺失声明和该结构体的全部BEGIN初值
@@ -900,6 +922,8 @@ DET/UDT注释写入：
 工程师工具导航两行共用 `grid-cols-8`，第一行八个工具等宽，第二行依次为 410-5H PO、InTouch、STEP7。PO 沿用原计算基数及内部组件文件名，仅更正展示名称。
 
 `AsciiConverter.tsx` 保存当前输入源及原文，派生其他四个字段；`parseAscii` 严格校验完整数位及标准 ASCII 0–127 范围，拒绝 Unicode、非法数位和越界值，空输入清空全部结果。文本空白参与编码；数值空白/逗号/分号作为分隔符，二/八/十六进制输出分别补齐 8/3/2 位，解码保留控制字符。
+
+`RadixConverter.tsx` 的十进制、八进制、十六进制和自定义进制均共享同一个整数值。二进制字段额外提供 8、16、32、64、128、256 位显示宽度，高/低字节在左，以及字节内 bit7→bit0 或 bit0→bit7 顺序。显示位宽是最小宽度，数值超出时保留完整数值所需的字节，不截断；二进制输入先按当前字节及位序还原，再参与数值转换。字节和位序只影响二进制字符串的呈现，不改变整数值。
 
 `PO415HCalculator.tsx` 为纯前端计算组件，不修改项目配置或 Excel 文件。计算流程如下：
 
@@ -933,54 +957,54 @@ STEP7 DB/FC 其他处理工具由 `Step7ToolLogBridge` 观察工具页面的处�
 - TAPE 额外使用 A:F 对照表和模式2切换，不读取 IO-List，TITLE 注释直接使用通讯表 B 列；区域隔离表可选且空值恢复 DB5.DBX 46.0–46.3。两个下载模板均将格式化数据Sheet置于第一位、说明Sheet置于第二位，数据Sheet第二行使用固定标记并由解析器跳过
 
 EMO处理块：
-- 以 CALL FC 111 的 EMO 参数识别网络
+- 识别 CALL FC 111/120 的 EMO 参数网络，统一输出外层 FC121、内部 FC120 和结构体 DB121；LAU/GE 空接口分别写 DB201.SPARE/DB221.SPARE
 - 从通讯点表和IO-List读取NC/NO地址并固定转换为DB3绝对地址
 - 通讯表IO-LIST-Tagname为空或带删除线时删除对应网络，缺失有效编号按模板扩展
 
 LAU处理块：
-- 以 CALL FC 201 的 LAU := DB14.LAUxxx 参数识别网络
-- 通讯点表严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname，LAU编号从001连续
+- 识别 CALL FC200/旧 CALL FC201 与 LAU 结构体引用，统一输出唯一外层 FC201、内部 FC200、结构体 DB201；校验调用、结构体和外层编号一致
+- 通讯点表严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname，C列必须为 LAU 三位编号并从001连续，错误格式定位到单元格
 - 红蜂鸣合并、红黄蜂鸣、绿灯独立三种预设来自LAU设备类型配置；点位TagName和Description后缀由TagNameGenerator生成
 - Q点地址从IO详情表J列读取并固定转换为DB4；TITLE使用排除预设点位后缀后的Description
 - TEST_DI优先从IO详情表对应LAU的TEST点位J列读取I地址并转换为DB3；找不到TEST点位时使用DB5.DBX 0.0
 - 提供测试按钮常闭选项；默认测试输入使用`A DB3.DBX...`，勾选后改为`AN DB3.DBX...`，并保持后续`= L 0.5`不变
-- DB14结构体地址按LAU编号计算：LAU001.G=DB14.DBX32.6，每个LAU递增18字节；BUZZER结构体点相对G偏移12bit
+- DB201结构体地址按LAU编号计算：LAU001.G=DB201.DBX32.6，每个LAU递增18字节；BUZZER结构体点相对G偏移12bit
 - 通讯表B列为空或带删除线时删除网络；缺失有效网络复用源码模板扩展，所选预设要求的Q点不完整时中止生成
 
 GE处理块：
-- 同时解析STL/TXT、STEP7通讯点表和IO-List；源码允许包含多个FUNCTION FC块，逐个更新并补齐，网络内部固定CALL FC 211
+- 同时解析 STL/TXT、STEP7 通讯点表和 IO-List。源码可包含多个外层 FC，设备网络调用 FC210
 - 先从源码网络结构体编号识别GE、风机、门禁、广播类别，只读取和处理源码已出现类别的通讯Sheet；源码未出现类别不得新增网络或外层FC
 - 通讯Sheet支持GC/GR/BSGS/BSGR/VDB/VMB/VDP/VMP、风机、门禁、广播；严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname
 - 通讯B/C/D列分别读取IO TagName、结构体编号和实际DB引用；D列兼容DB100与DB100-8格式，只提取DB号用于GE := DBx.结构体
-- GE编号固定为GE0001起四位连续，每250个分配到FC212起外层FC（GE0001–GE0250为FC212，GE0251–GE0500为FC213），以避免单个FC存储器溢出；GE使用到FC219后跳过预留的FC220–FC222并从FC223继续。FAN固定三位并写入FC220，MJ/ACS保留原编号并写入FC221，GB/PA/PAS保留原编号并写入FC222
-- B列为空或带删除线时删除对应网络，后续编号继续保留；VDB/VMB/VDP/VMP自动归入阀箱隔离，GC/GR/BSGS/BSGR自动归入气柜隔离，其余无法识别项按每个TagName逐条选择隔离类型
+- GE编号固定为GE0001起四位连续，每 300 个结构体分配同号 DB/FC221–250，预留上限为 GE9000。FC220 为总控，FAN、MJ/ACS 和 GB/PA/PAS 分别使用 FC211、FC212、FC213，设备网络仅允许一个 FC210 调用；旧 FC211 调用会迁移到 FC210
+- B列为空或带删除线时删除对应网络且无需D列，后续编号继续保留；有效设备的 D 列 DB 号按类型和编号校验，生成后复核外层 FC、内部调用和 GE 结构体 DB 引用一致。VDB/VMB/VDP/VMP自动归入阀箱隔离，GC/GR/BSGS/BSGR自动归入气柜隔离，其余无法识别项按每个TagName逐条选择隔离类型
 - L 0.0固定读取DB5.DBX 3.6；L 0.1按阀箱、气柜、风机、门禁、广播分别写入DB5.DBX 4.4、4.2、3.2、3.0、3.4
 - IO-List优先按O列TagName归一化匹配（NFKC、去除空白、`-`与`_`视为相同、忽略大小写）；O列无匹配时仅允许回退到唯一R列设备名称行，J列Q绝对地址转换为DB4，P列完整Description写入TITLE
-- 目标TagName缺失或重复、J列非Q0.0至Q8192.7、O:R任一单元格带删除线时立即中止；非目标网络和已有外层FC保留，缺失外层FC按源码模板追加
+- 目标 TagName 缺失或重复、J 列非 Q0.0 至 Q8192.7、O:R 带删除线时中止。保留非目标网络，缺失外层 FC 按源码模板追加，已迁移且腾空的旧外层从结果移除
 
 VG处理块：
 - VG与PSG作为真空负压表别名；通讯表按VG或PSG前缀Sheet匹配，同时存在两类Sheet时视为配置冲突并中止
-- 通讯Sheet严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname，B/C/D列读取IO TagName、VG/PSG结构体编号和实际DB；D列兼容DB17与DB17-6格式
-- B列为空或带删除线时取消对应结构体；源码孤立网络删除，通讯有效但源码缺失的网络复用现有模板并追加到最后一个VG/PSG外层FC
-- 源码允许多个FUNCTION FC块，所有包含VG/PSG结构体引用的外层FC均参与处理且编号原样保留；网络内部固定CALL FC 171
+- 通讯Sheet严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname，B/C/D列读取IO TagName、VG/PSG结构体编号和实际DB；D列兼容DB17与DB17-6格式，取消行不要求D列，活动点位映射后须落在DB181–189
+- B列为空或带删除线时取消对应结构体；源码孤立网络删除，通讯有效但源码缺失的网络复用现有模板并追加到最后一个VG/PSG外层FC，不新建外层FC
+- 源码可包含多个不重复 VG/PSG 外层 FC，输出限制在 FC181–189，旧外层 FC170/180 迁移到 FC181；每个设备网络恰有一个内部调用，旧 FC171/181 迁移至 FC180，输出后复核外层、调用和DB引用
 - IO-List按R列Equipment ID区分大小写精确唯一匹配，J列仅接受I0.0至I8192.7位地址并转换为DB3，P列必须以`_报警`结尾，排除后写入TITLE
 - IO目标缺失或重复、O:R删除线、非I位地址、Description为空或后缀不符时立即中止生成
 
 PT/HT处理块：
-- PT与HT/TT为互斥源码类型，不允许在同一STL混合；通讯表按PT或HT/TT前缀Sheet匹配，不兼容FM Sheet，同时存在HT和TT Sheet时中止
-- 源码可含多个FUNCTION FC块；目标外层FC必须从FC160起且跳过FC161，编号按上传源码原样保留。每个目标FC通过现有`PT := DBx.结构体`引用绑定一个通讯Sheet/DB，最多200个有效网络，不为源码未上传的DB创建外层FC
-- 通讯Sheet严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname；B列为空或删除线时取消网络，C列保留PT/HT/TT结构体编号，D列必须为`DB号-结构体起始字节`且同一Sheet只能包含一个DB
-- 网络内部固定CALL FC 161和PT接口；SIG_MODE强制为0，AI_IN强制为0.000000e+00；SPN_HI和SPN_LO分别按D列起始字节+32和+36生成DBx.DBD地址
+- 单次生成只处理PT或HT/TT一类，STL中混合两类会中止；根据STL类型读取对应通讯Sheet，项目两类都需生成时分别用对应STL运行。HT与TT互为别名，同一次HT/TT运行不能同时存在两类Sheet，不兼容FM Sheet
+- 源码可含多个FUNCTION FC块；目标外层 FC171–179，内部 FC170，旧 FC160/DB30 分别迁移为 FC171/DB171。每个目标FC通过现有`PT := DBx.结构体`引用绑定同号通讯DB，最多200个有效网络，不为源码未上传的DB创建外层FC
+- 通讯Sheet严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname；B列为空或删除线时取消网络且无需D列，C列保留PT/HT/TT结构体编号，活动行D列必须为`DB号-结构体起始字节`且同一Sheet只能包含一个DB
+- 每个设备网络唯一调用CALL FC 170，旧调用FC161迁移；输出校验外层FC、内部调用与结构体DB一致。网络强制使用PT接口、SIG_MODE为0、AI_IN为0.000000e+00；SPN_HI和SPN_LO分别按D列起始字节+32和+36生成DBx.DBD地址
 - IO-List按R列Equipment ID区分大小写精确唯一匹配，J列仅接受PIW0至PIW8192并写入PIW_IN，P列完整Description写入TITLE
 - 源码孤立/取消网络删除，通讯有效但源码缺失的网络在其对应外层FC内复用模板扩展；IO缺失或重复、O:R删除线、地址非法、Description为空、单FC超过200个网络时中止
 
 UDT说明：
-- UDT说明区域列出GE、FAN、VG/PSG、ACS/MJ、PA/PAS/GB、PT、HT、FM等已支持类型，并说明同名/同前缀Sheet及特殊Sheet映射规则
+- UDT 说明区域列出映射表分配了 DB 号段的设备类型，并说明别名及特殊 Sheet 映射规则。FM 暂无分配号段。
 ```
 
 ### 8.16 STEP7 联锁接口规划边界
 
-- 当前 EMO 与侦测器 FC 工具会将 LAU/GE 接口写为 `DB14.SPARE`/`DB16.SPARE`，尚未读取通讯表 C/D 列自动建立联锁。
+- 当前 DET 和 EMO FC 工具均将 LAU/GE 接口写为 `DB201.SPARE`/`DB221.SPARE`，尚未读取通讯表 C/D 列自动建立联锁。
 - 规划表头为 C2=`Interlock-VAVLE-Tagname`、D2=`Interlock-LAU-Tagname`；`VAVLE` 为现有业务拼写，后续解析应兼容规范拼写 `VALVE`，但不得直接破坏旧模板。
 - C 列目标应通过目标设备 Sheet 的 B 列 TagName 唯一匹配，再由目标 C/D 列组成实际 GE 结构体引用；D 列目标应通过 LAU Sheet 的 B 列唯一匹配，再由 LAU 结构体编号和实际 DB 组成引用。
 - 接口容量必须从所选内部 FC 或源 CALL 参数识别；超出容量、目标缺失/重复/删除线、DB 缺失或接口行缺失时整次中止。

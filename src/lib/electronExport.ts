@@ -16,7 +16,7 @@ export interface DetectorLogReference {
 }
 
 export type Step7LogCategory = 'db-io' | 'db-det' | 'db-udt' | 'fc-det' | 'fc-emo' | 'fc-lau' | 'fc-ge' | 'fc-vg' | 'fc-ptht';
-export type ToolLogCategory = Step7LogCategory | 'signal-cable';
+export type ToolLogCategory = Step7LogCategory | 'signal-cable' | 'io-reserve';
 
 export interface ElectronAPI {
   showSaveDialog: (options: SaveDialogOptions) => Promise<SaveDialogReturnValue>;
@@ -99,7 +99,8 @@ export const openDetectorLog = async (log: DetectorLogReference): Promise<void> 
 export const createToolLog = async (category: ToolLogCategory, content: string): Promise<DetectorLogReference> => {
   if (isElectron()) return window.electronAPI.createStep7Log(category, content);
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 17);
-  const prefix = category === 'signal-cable' ? 'SIGNAL_CABLE_' : `STEP7_${category}_`;
+  const prefix = category === 'io-reserve' ? 'IO_RESERVE_'
+    : category === 'signal-cable' ? 'SIGNAL_CABLE_' : `STEP7_${category}_`;
   const fileName = `${prefix}${stamp}.txt`;
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
   const browserUrl = URL.createObjectURL(blob);

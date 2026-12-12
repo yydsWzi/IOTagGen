@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { STEP7_BLOCKS, renumberStep7Call, mappedStep7DbNumber, inStep7Range } from './Step7BlockNumbers';
 import * as XLSX from 'xlsx-js-style';
 import {
   AlertCircle,
@@ -88,9 +89,7 @@ const ISOLATION_OPTIONS: Array<{ value: GEIsolationKind; label: string; address:
   { value: 'broadcast', label: '广播', address: 'DB5.DBX 3.4' },
 ];
 
-export const GE_STRUCTURES_PER_FC = 250;
-const FIRST_RESERVED_GE_FUNCTION = 220;
-const RESERVED_GE_FUNCTION_COUNT = 3;
+export const GE_STRUCTURES_PER_FC = 300;
 
 function getSheetCategory(sheetName: string): GECategory | null {
   const normalized = sheetName.trim().toUpperCase();
@@ -117,14 +116,13 @@ function getIdCategory(id: string): GECategory | null {
 
 function getFunctionNumber(id: string, category: GECategory): number {
   if (category === 'ge') {
-    const sequentialNumber = 212 + Math.floor((Number(id.slice(2)) - 1) / GE_STRUCTURES_PER_FC);
-    return sequentialNumber >= FIRST_RESERVED_GE_FUNCTION
-      ? sequentialNumber + RESERVED_GE_FUNCTION_COUNT
-      : sequentialNumber;
+    const number = STEP7_BLOCKS.ge.first + Math.floor((Number(id.slice(2)) - 1) / GE_STRUCTURES_PER_FC);
+    if (number > STEP7_BLOCKS.ge.last) throw new Error(`${id} 超出 GE 外层 FC221–250 的分配范围`);
+    return number;
   }
-  if (category === 'fan') return 220;
-  if (category === 'access') return 221;
-  return 222;
+  if (category === 'fan') return STEP7_BLOCKS.ge.fan;
+  if (category === 'access') return STEP7_BLOCKS.ge.access;
+  return STEP7_BLOCKS.ge.broadcast;
 }
 
 function inferIsolation(tag: string): GEIsolationKind | undefined {
@@ -194,19 +192,35 @@ export function readGECommunicationWorkbook(
       if (items.has(id)) throw new Error(`通讯点表 PLC-Tagname 重复：${id}`);
       const tagCell = cell(1);
       const tag = getExcelCellString(tagCell);
-      const dbText = getExcelCellString(cell(3));
-      const dbMatch = dbText.match(/^DB\s*(\d+)(?:\s*-\s*\d+)?$/i);
-      if (!dbMatch) throw new Error(`${sheetName} 第 ${row + 1} 行 D 列必须为 DB 编号或 DB号-偏移，实际为 ${dbText || '空'}`);
       const cancelled = !tag || hasExcelCellStrikethrough(tagCell);
+      let dbNumber = 0;
+      if (!cancelled) {
+        const dbText = getExcelCellString(cell(3));
+        const dbMatch = dbText.match(/^DB\s*(\d+)(?:\s*-\s*\d+)?$/i);
+        if (!dbMatch) throw new Error(`${sheetName}!D${row + 1} 必须为 DB 编号或 DB号-偏移，实际为 ${dbText || '空'}`);
+        dbNumber = mappedStep7DbNumber(category === 'access' ? 'MJ' : category === 'broadcast' ? 'PA' : category, Number(dbMatch[1]));
+      }
+      const functionNumber = getFunctionNumber(id, category);
+      if (!cancelled) {
+        const range = category === 'ge' ? [STEP7_BLOCKS.ge.first, STEP7_BLOCKS.ge.last] as const
+          : [STEP7_BLOCKS.ge[category], STEP7_BLOCKS.ge[category]] as const;
+        if (!inStep7Range(dbNumber, range) &&
+            (category === 'ge' || !inStep7Range(dbNumber, [214, 219]))) {
+          throw new Error(`${sheetName}!D${row + 1}（${id}）的 DB${dbNumber} 不在该设备类别的新版号段内，请更新通讯点表`);
+        }
+        if (category === 'ge' && dbNumber !== functionNumber) {
+          throw new Error(`${sheetName}!D${row + 1}（${id}）填写了 DB${dbNumber}，按每 300 个结构体分组应使用 DB${functionNumber}`);
+        }
+      }
       let isolation: GEIsolationKind | undefined;
       if (category === 'ge') isolation = inferIsolation(tag);
       else isolation = category;
       items.set(id, {
         id,
         tag,
-        dbNumber: Number(dbMatch[1]),
+        dbNumber,
         category,
-        functionNumber: getFunctionNumber(id, category),
+        functionNumber,
         isolation,
         cancelled,
         sheetName,
@@ -361,7 +375,18 @@ function parseFunctions(lines: string[], newline: string): FunctionBlock[] {
       let networkEnd = networkStart + 1;
       while (networkEnd < end && !/^\s*NETWORK\s*$/i.test(lines[networkEnd])) networkEnd++;
       const body = lines.slice(networkStart, networkEnd).join(newline);
-      const id = body.match(/GE\s*:=\s*DB\d+\.([A-Za-z0-9_]+)/i)?.[1]?.toUpperCase() || '';
+      const hasGeParameter = /\bGE\s*:=/i.test(body);
+      const geReference = body.match(/\bGE\s*:=\s*DB(\d+)\.([A-Za-z0-9_]+)/i);
+      if (hasGeParameter && !geReference) throw new Error(`FC${match[1]} 的网络存在无法解析的 GE 结构体引用`);
+      const id = geReference?.[2]?.toUpperCase() || '';
+      if (id && !isSupportedId(id)) throw new Error(`FC${match[1]} 的 GE 参数结构体编号格式错误：${id}`);
+      if (id) {
+        const calls = [...body.matchAll(/CALL\s+FC\s+(\d+)\s*\(/gi)];
+        const acceptedCalls: readonly number[] = [STEP7_BLOCKS.ge.inner, STEP7_BLOCKS.ge.legacyInner];
+        if (calls.length !== 1 || !acceptedCalls.includes(Number(calls[0]?.[1]))) {
+          throw new Error(`${id} 网络必须且只能包含一个 CALL FC ${STEP7_BLOCKS.ge.inner}（兼容旧 FC${STEP7_BLOCKS.ge.legacyInner}）`);
+        }
+      }
       networks.push({ start: networkStart, end: networkEnd, id, body });
       networkStart = networkEnd - 1;
     }
@@ -413,9 +438,12 @@ function updateNetwork(
   ioItem: GEIoItem,
 ): string {
   if (!item.isolation) throw new Error(`${item.id} 尚未选择设备隔离类型`);
-  const call = source.match(/CALL\s+FC\s+(\d+)\s*\(/i);
-  if (!call || Number(call[1]) !== 211) throw new Error(`${item.id} 网络内部必须固定 CALL FC 211`);
-  let updated = source;
+  const calls = [...source.matchAll(/CALL\s+FC\s+(\d+)\s*\(/gi)];
+  const acceptedCalls: readonly number[] = [STEP7_BLOCKS.ge.inner, STEP7_BLOCKS.ge.legacyInner];
+  if (calls.length !== 1 || !acceptedCalls.includes(Number(calls[0]?.[1]))) {
+    throw new Error(`${item.id} 网络必须且只能包含一个 CALL FC 210（兼容旧 FC${STEP7_BLOCKS.ge.legacyInner}）`);
+  }
+  let updated = renumberStep7Call(source, STEP7_BLOCKS.ge.inner, STEP7_BLOCKS.ge.legacyInner);
   if (!/^TITLE\s*=.*$/im.test(updated)) throw new Error(`${item.id} 网络缺少 TITLE`);
   updated = updated.replace(/^TITLE\s*=.*$/im, `TITLE =${item.id}${ioItem.description ? `  //${ioItem.description}` : ''}`);
   updated = replaceLocalInput(updated, item.id, '0.0', 'DB5.DBX    3.6');
@@ -480,6 +508,14 @@ export function processGESource(
   const existingByNumber = new Map(functions.map((block) => [block.number, block]));
   const renderedByExisting = new Map<number, string>();
   for (const block of functions) {
+    const desired = desiredByFunction.get(block.number) || [];
+    const hasDeviceNetworks = block.networks.some((network) => isSupportedId(network.id));
+    const hasOtherNetworks = block.networks.some((network) => !isSupportedId(network.id));
+    if (desired.length && (!hasDeviceNetworks || (hasOtherNetworks && block.networks.some(
+      (network) => isSupportedId(network.id) && getIdCategory(network.id) !== desired[0].category,
+    )))) {
+      throw new Error(`目标外层 FC${block.number} 已在源码中占用，无法分配给 ${desired[0].id}`);
+    }
     const renderedNetworks: string[] = [];
     const handledIds = new Set<string>();
     for (const network of block.networks) {
@@ -494,13 +530,19 @@ export function processGESource(
       renderedNetworks.push(updateNetwork(network.body, item, ioItem));
       handledIds.add(item.id);
     }
-    for (const item of desiredByFunction.get(block.number) || []) {
+    for (const item of desired) {
       if (handledIds.has(item.id)) continue;
       const ioItem = ioItems.get(item.id);
       if (!ioItem) throw new Error(`${item.id} 未找到 IO-List 数据`);
       renderedNetworks.push(updateNetwork(originalTemplates.get(item.id) || templateNetwork.body, item, ioItem));
     }
-    renderedByExisting.set(block.number, renderFunction(block, block.number, renderedNetworks, newline));
+    const moved = block.networks.some((network) => {
+      const item = scopedCommunication.get(network.id);
+      return item && !item.cancelled && item.functionNumber !== block.number;
+    });
+    if (renderedNetworks.length || !moved) {
+      renderedByExisting.set(block.number, renderFunction(block, block.number, renderedNetworks, newline));
+    }
   }
 
   const generatedFunctions: number[] = [];
@@ -531,8 +573,28 @@ export function processGESource(
     });
   }
   output.push(...lines.slice(cursor));
+  const renderedText = output.join(newline);
+  const renderedFunctions = parseFunctions(renderedText.split(/\r?\n/), newline);
+  for (const block of renderedFunctions) {
+    for (const network of block.networks) {
+      if (!isSupportedId(network.id)) continue;
+      const item = scopedCommunication.get(network.id);
+      if (!item || item.cancelled) throw new Error(`${network.id} 输出网络缺少有效通讯表配置`);
+      if (block.number !== item.functionNumber) {
+        throw new Error(`${network.id} 应位于外层 FC${item.functionNumber}，实际输出在 FC${block.number}`);
+      }
+      const callNumbers = [...network.body.matchAll(/CALL\s+FC\s+(\d+)\s*\(/gi)].map((match) => Number(match[1]));
+      const reference = network.body.match(/GE\s*:=\s*DB(\d+)\.([A-Za-z0-9_]+)/i);
+      if (callNumbers.length !== 1 || callNumbers[0] !== STEP7_BLOCKS.ge.inner) {
+        throw new Error(`${network.id} 输出网络必须且只能调用 FC${STEP7_BLOCKS.ge.inner}`);
+      }
+      if (!reference || reference[2].toUpperCase() !== item.id || Number(reference[1]) !== item.dbNumber) {
+        throw new Error(`${network.id} 输出 GE 结构体引用应为 DB${item.dbNumber}.${item.id}`);
+      }
+    }
+  }
   return {
-    text: output.join(newline),
+    text: renderedText,
     updated: updatedCount,
     added: addedCount,
     removed: removedCount,
@@ -647,7 +709,7 @@ export const GESyncTool: React.FC = () => {
     <div className="space-y-5">
       <div className="bg-gray-700/30 rounded-lg p-3 flex gap-2 text-sm text-gray-300">
         <Info size={18} className="text-orange-400 flex-shrink-0" />
-        <p>支持同一 STL/TXT 内多个 FUNCTION FC 块。只处理并扩展源码中已存在的设备类别，不会因通讯表包含其他 Sheet 而生成其他类别；GE 每 250 个结构体使用一个外层 FC（GE0001–GE0250 为 FC212），递增到 FC219 后跳过已占用的 FC220/FC221/FC222，从 FC223 继续。风机/门禁/广播固定使用 FC220/FC221/FC222，网络内部固定 CALL FC 211。</p>
+        <p>只处理 STL/TXT 中已有的设备类别。GE 每 300 个结构体分配一个外层 FC，从 FC221 起至 FC250。风机、门禁、广播分别使用 FC211、FC212、FC213，设备网络内部调用 FC210。FC220 为 GE 总控。</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

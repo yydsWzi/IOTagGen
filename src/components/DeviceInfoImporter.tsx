@@ -235,9 +235,20 @@ export const DeviceInfoImporter: React.FC<DeviceInfoImporterProps> = ({
     const invalidExpansionValveErrors = importResult.errors.filter((e) => e.type === 'invalid_expansion_valve');
     const invalidValveCountErrors = importResult.errors.filter((e) => e.type === 'invalid_valve_count');
     const invalidPresetErrors = importResult.errors.filter((e) => e.type === 'invalid_preset_remark');
+    const mixedEquipmentTypeErrors = importResult.errors.filter((e) => e.type === 'mixed_equipment_type');
 
     return (
       <div className="space-y-4">
+        {mixedEquipmentTypeErrors.length > 0 && <div>
+          <p className="mb-2 font-bold text-red-400">❌ 同一设备归属于多个设备类型（{mixedEquipmentTypeErrors.length}处）：</p>
+          <ul className="max-h-40 list-inside list-disc overflow-auto text-sm text-gray-300">
+            {mixedEquipmentTypeErrors.map((error, index) => error.type === 'mixed_equipment_type' && (
+              <li key={index}>
+                设备“{error.deviceName}”第{error.rowNumber}行的类型“{error.deviceTypeName}”与第{error.existingRowNumber}行的类型“{error.existingDeviceTypeName}”不一致
+              </li>
+            ))}
+          </ul>
+        </div>}
         {invalidPresetErrors.length > 0 && <div>
           <p className="mb-2 font-bold text-red-400">设备预设备注无效</p>
           <ul className="max-h-40 list-inside list-disc overflow-auto text-sm text-gray-300">

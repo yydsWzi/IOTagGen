@@ -11,8 +11,7 @@
  * - 模块配置: PLC模块配置页面
  * - IO表生成: IO表生成功能
  * - 信号拉线表: 设备接线配置和 IO 详情导入
- * - PLC点位对照表: PLC点位对照生成
- * - HMI点表: HMI点表生成
+ * - STEP7通讯点表: 共享 IO 表导入
  * - 帮助文档: 使用帮助文档
  * 
  * ===== 帮助文档内容 =====
@@ -38,10 +37,10 @@ import { PointCheckPage } from './PointCheckPage';
 import { ActionButtons } from '../components/ActionButtons';
 import { SessionPanel } from '../components/SessionPanel';
 import { IOAddProvider } from '../contexts/IOAddContext';
-import { SharedIOProvider, useSharedIO } from '../contexts/SharedIOContext';
-import { IODetailImporter } from '../components/IODetailImporter';
+import { SharedIOProvider } from '../contexts/SharedIOContext';
+import { Step7CommunicationTablePage } from '../components/Step7CommunicationTablePage';
 
-type TabType = 'config' | 'config-from-io' | 'io-table' | 'signal-table' | 'power-cable' | 'plc-table' | 'hmi-table' | 'point-check' | 'tools' | 'help' | 'feedback';
+type TabType = 'config' | 'config-from-io' | 'io-table' | 'signal-table' | 'power-cable' | 'plc-table' | 'point-check' | 'tools' | 'help' | 'feedback';
 
 interface NavItem {
   id: TabType;
@@ -55,8 +54,7 @@ const navItems: NavItem[] = [
   { id: 'config-from-io', icon: Layers, label: 'IO新增' },
   { id: 'signal-table', icon: Database, label: '信号拉线表' },
   { id: 'power-cable', icon: Zap, label: '电力拉线表' },
-  { id: 'plc-table', icon: BarChart3, label: 'PLC点位对照表' },
-  { id: 'hmi-table', icon: FileSpreadsheet, label: 'HMI点表' },
+  { id: 'plc-table', icon: BarChart3, label: 'STEP7通讯点表' },
   { id: 'point-check', icon: BarChart3, label: '点位核对' },
   { id: 'tools', icon: Wrench, label: '工程师小工具' },
   { id: 'help', icon: HelpCircle, label: '帮助文档' },
@@ -96,9 +94,7 @@ export const MainPage = () => {
       case 'power-cable':
         return <PowerCablePage />;
       case 'plc-table':
-        return <FeaturePage title="PLC点位对照表" description="生成PLC点位对照表" />;
-      case 'hmi-table':
-        return <FeaturePage title="HMI点表" description="生成HMI点表" />;
+        return <Step7CommunicationTablePage />;
       case 'point-check':
         return <PointCheckPage />;
       case 'tools':
@@ -182,23 +178,6 @@ export const MainPage = () => {
     </div>
     </IOAddProvider>
     </SharedIOProvider>
-  );
-};
-
-const FeaturePage = ({ title, description }: { title: string; description: string }) => {
-  const { source } = useSharedIO();
-  return (
-    <div className="p-8">
-      <div className="bg-gray-800 rounded-lg p-8 text-center">
-        <FileSpreadsheet className="w-16 h-16 mx-auto text-orange-500 mb-4" />
-        <h2 className="text-2xl font-bold text-white mb-2">{title}</h2>
-        <p className="text-gray-400">{description}</p>
-        <div className="mt-8 p-4 bg-gray-700 rounded-lg">
-          <p className="text-gray-300">{source ? '已就绪，表格生成功能正在开发中。' : '可先导入共享 IO 表，供其他页面使用。'}</p>
-        </div>
-      </div>
-      <div className="mt-4"><IODetailImporter /></div>
-    </div>
   );
 };
 
@@ -339,7 +318,7 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-orange-400 mb-2">功能说明</h4>
                     <p className="text-gray-300 text-sm">IO详情表页面用于生成包含设备信息的完整IO表Excel：</p>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
-                       <li>• 设备信息导入：从Excel导入设备清单，先按设备类型配置顺序、再按同类型设备在设备点位表中的原始行顺序写入IO详情表</li>
+                       <li>• 设备信息导入：从Excel导入设备清单，先按设备类型配置顺序、再按同类型设备在设备点位表中的原始行顺序写入IO详情表；同一设备名称归属于多个设备类型时中止，TEST/LAU和EMO_NC、EMO_NO/EMO为允许的派生关系</li>
                       <li>• 多PLC完整导出：一次生成全部PLC的Config、IO点位统计和各非CPU盘柜IO详情Sheet</li>
                       <li>• 盘柜名称标准化匹配：导入校验时忽略大小写、连字符与下划线差异，提升现场录入容错性</li>
                       <li>• 旧IO表导入和追加设备已独立到“IO新增”功能，IO详情表不再提供旧表导入</li>
@@ -355,6 +334,7 @@ const HelpPage = () => {
                       <li>盘柜名称采用标准化匹配：忽略大小写、连字符与下划线差异，例如 CS-GMS-TEST-RIO-PANEL-01 与 CS_GMS_TEST_RIO_PANEL_01 视为同一盘柜</li>
                       <li>预留盘柜可暂不分配设备。设备点位表可只填写本次使用的盘柜，旧 IO 表缺少预留盘柜工作表时可正常导入。</li>
                       <li>验证通过后按盘柜所属PLC的模块配置和已占用点位检测容量，容量不足时禁止导出</li>
+                      <li>IO详情表和IO新增共用点数预留设置。各盘柜分别计算 DI、DO、AI、AO 的剩余比例，默认 ≤20% 导出并记警告，≤15% 中止导出。「详细设置」每个盘柜一行，可最大化或还原，也可与 Excel 双向复制粘贴阈值。同类型两格留空时沿用全局值。</li>
                       <li>溢出警告弹窗中盘柜名以大写显示，便于与现场命名核对</li>
                       <li>点击"生成IO表"导出包含全部PLC和设备信息的完整IO表Excel</li>
                       <li>全部盘柜（包括仅CPU盘柜）名称标准化后必须跨PLC唯一；重名会中止配置写入或导出</li>
@@ -390,7 +370,7 @@ const HelpPage = () => {
                   <div className="border-t border-gray-600 pt-3">
                     <h4 className="text-sm font-medium text-green-400 mb-2">通过“IO新增”追加设备</h4>
                     <ol className="text-gray-400 text-xs mt-2 space-y-1 list-decimal list-inside">
-                      <li>在 IO新增、信号拉线表、PLC点位对照表或 HMI点表任一页导入之前生成的 IO 详情 Excel。打开 IO新增时，系统会识别共享表 Config 中的全部 PLC 区块，恢复所记录的通讯协议、IP 和站号。</li>
+                      <li>在 IO新增、信号拉线表、STEP7通讯点表任一页导入之前生成的 IO 详情 Excel。打开 IO新增时，系统会识别共享表 Config 中的全部 PLC 区块，恢复所记录的通讯协议、IP 和站号。</li>
                       <li>生成整套PLC模块配置，再到模块配置页面逐套检查或调整</li>
                       <li>返回“IO新增”导入新设备，系统会在全部PLC中按盘柜归属和各自容量检查空余点位</li>
                       <li>O:T任一单元格非空即视为占用，新数据不得覆盖</li>
@@ -465,7 +445,7 @@ const HelpPage = () => {
                   <div>
                     <h4 className="text-sm font-medium text-orange-400 mb-2">预设设备类型</h4>
                     <p className="text-gray-300 text-sm">系统提供19种预设设备类型，可直接使用或修改点位配置：</p>
-                    <p className="mt-2 text-gray-300 text-sm">点击设备行中任一 DI、DO、AI 或 AO 数字，即可编辑全部点位，或用弹窗中的加号新增对应类型的点位。填写名称和注释并保存后，配置名称显示「自定义」。拖动序号可调整同类型点位的 IO 地址分配顺序。DET 内置预设默认将 A1 排在 A2 前。</p>
+                    <p className="mt-2 text-gray-300 text-sm">点击设备行中任一 DI、DO、AI 或 AO 数字，即可编辑全部点位，或用弹窗中的加号新增对应类型的点位。填写名称和注释并保存后，配置名称显示「自定义」。拖动序号可调整同类型点位的 IO 地址分配顺序。DET 内置预设默认将 A1 排在 A2 前。Excel 模式可最大化或还原，切换时保留尚未应用的编辑。</p>
                     <div className="grid grid-cols-3 gap-2 text-xs mt-2">
                       <div className="flex items-center gap-2">
                         <span className="text-gray-400">Panel</span>
@@ -698,6 +678,7 @@ const HelpPage = () => {
                       <li>自定义设备类型会自动出现在接线配置中。若显示「待配置设备类型」或「待配置点位」，请到 IO 详情表的设备类型配置补充对应定义。</li>
                       <li>查看已导入的盘柜及 DI、DO、AI、AO 点数</li>
                       <li>导出设备样表，在 Excel 中修订后回导，再导出信号拉线表。公式校验失败时，按日志中的样表名和单元格地址定位。成品首张为「表格说明」，其后按盘柜分页。</li>
+                      <li>成品沿用源 IO 表文件名，将 IO_List 替换为 CONTROL_CABLE_LIST，并按本地导出时间更新 YYYYMMDD_HHmm 时间戳。</li>
                       <li>样表导出、回导和成品导出后，可在「处理日志」中点击「打开详细日志」。桌面版在应用用户数据目录保存 TXT，网页版发起 TXT 下载。</li>
                     </ol>
                   </div>
@@ -903,7 +884,7 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-orange-400 mb-2">两阶段核对流程</h4>
                     <ol className="text-gray-300 text-sm space-y-1 list-decimal list-inside">
                       <li>先导入设备点位表作为必须的基准，读取“设备名称”“设备类型”“所属盘柜”和“备注”；说明行自动忽略，备注含“非IO”的设备不参与 IO 核对，但会保留给 PLC 通讯核对。</li>
-                      <li>导入 IO 表并核对全部业务 Sheet。先执行设备点位表→IO表正向核对并记录已匹配的具体 Sheet/行，再执行 IO表→设备点位表反向核对；只有 IO 阶段无缺失、无重复、无多余、无盘柜不符时，才可继续导入 PLC 点位对照表。</li>
+                      <li>导入 IO 表并核对全部业务 Sheet。先执行设备点位表→IO表正向核对并记录已匹配的具体 Sheet/行，再执行 IO表→设备点位表反向核对；只有 IO 阶段无缺失、无重复、无多余、无盘柜不符时，才可继续导入 STEP7通讯点表。</li>
                       <li>两阶段结果按上下全宽布局显示；未通过项使用只读 Excel 控件，来源统一为拼接文本：IO 为“Sheet｜J列 IO 地址”，PLC→IO 为“通讯 Sheet｜该点位行 PLC-Tagname（如 DET01｜DET003）”，IO→PLC 为“IO 盘柜 Sheet｜J列 IO 地址”，不再单独增加 PLC-Tagname 列，支持表头下拉筛选、多列排序、状态色、行号、列宽调整和表内滚动，可直接框选单元格或区域复制。</li>
                     </ol>
                   </div>
@@ -915,13 +896,21 @@ const HelpPage = () => {
                       <li>• 跨表比较 O、R、B 和设备名称时，“-”与“_”视为同一分隔符，并忽略点位中的空格、制表符等空白字符；结果明细仍显示原始单元格文本。</li>
                       <li>• 同一设备的 R 列只出现一次时直接通过；出现多次时，才要求对应 O 列 TagName-SCADA 非空且唯一，所有重复行都会列出。</li>
                       <li>• 设备点位表“所属盘柜”必须与匹配 IO 点位所在 Sheet 一致；盘柜名称比较不区分大小写和“-”/“_”，并兼容 Sheet 末尾的“_IO”。不一致时独立列出期望盘柜、实际 Sheet 和行号。</li>
-                      <li>• 固定说明 Sheet、标题行、重复标题行和 O:R 范围带删除线的取消点位不参与核对；R 列为空会作为缺失列出。</li>
+                      <li>• 固定说明 Sheet、标题行、重复标题行和 O:R 范围带删除线的取消点位不参与核对；R 列为空会作为缺失列出；同一 R 列 Equipment ID 归属于多个设备类型时标记为“设备类型不一致”。</li>
                       <li>• 正向核对完成后，未被设备点位表匹配的 IO 源行标记为“多余”，提示“设备点位表中没有该项目”；Q 列为 Panel 的盘柜自身报警点位从该反向核对中排除。</li>
                     </ul>
                   </div>
                   <div className="border-t border-gray-600 pt-3">
-                    <h4 className="text-sm font-medium text-green-400 mb-2">PLC 点位对照表规则</h4>
+                    <h4 className="text-sm font-medium text-green-400 mb-2">STEP7通讯点表规则</h4>
                     <ul className="text-gray-400 text-xs space-y-1">
+                      <li>• STEP7通讯点表生成仅支持西门子 PLC。选择 400H/STEP7 或 1500H/TIA 模板，再选择一套 PLC 单独导出；1500H 使用 CPU及从站 Sheet，设备 Sheet 沿用统一模板。</li>
+                      <li>• 普通设备按 Equipment ID 合并为一个结构体，GE 按每个有效 DO 点位生成结构体；未出现的已支持设备类型仍保留空白模板，模板容量不足时按 DB 号段扩展。</li>
+                      <li>• IO 中 Equipment=DET 且 Equipment ID 或 TagName-SCADA 含独立“_O2_”段的设备写入 DET_O2_01；其他 DET 写入 DET01 起始 Sheet。</li>
+                      <li>• O2 DET 由名称规则初步识别，生成前会弹窗显示候选总数和来源明细。取消勾选的候选会回到普通 DET 池，确认后继续导出。</li>
+                      <li>• PT、HT/TT 以及当前配置为干接点的 VDB、VDP、VMB、VMP 默认合并到 DB171 的 PT_TT Sheet；排序按设备类型配置、盘柜和 IO-List 行顺序。容量不足时分为 VDB/VDP/VMB、VMP、PT/HT/TT 三组，按 PT/TT 预留 DB 连续扩展。</li>
+                      <li>• 除 EQ、DET、DET_O2 外，每个有效 AI 点位占用一个模拟量结构体，通讯表 B 列写入该点的 TagName-SCADA，同一设备的多个 AI 属性点位分别占用结构体。</li>
+                      <li>• 导出会沿用模板的完整格式信息，包括单元格样式、字体、填充、边框、公式、合并、行高、列宽、工作表视图和标签颜色。</li>
+                      <li>• 导出文件名保留 IO 文件名前的项目关键字，以 PLC 名称中的 GMS/GDS 和后续编号为准，统一使用下划线，并追加通讯点表和 YYYYMMDD_HHmm 时间。</li>
                       <li>• 遍历所有 Sheet，但只读取 B 列标题为 IO-LIST-Tagname 的设备通讯 Sheet，标题行、空值、斜杠、横线和带删除线的 B 列不参与核对。</li>
                       <li>• 第一次将 B 列与 IO 表 O 列核对；未匹配的行进入第二次核对，再与 IO 表 R 列核对。</li>
                       <li>• 两次 IO 核对均未找到时，再与设备点位表中备注为“非IO”的设备名称核对；唯一匹配可通过，重复仍报错。</li>
@@ -943,7 +932,7 @@ const HelpPage = () => {
                       <li>• <strong>压力换算</strong>：12 种压力单位实时换算</li>
                       <li>• <strong>温度换算</strong>：摄氏度/华氏度/开尔文/兰氏度换算</li>
                       <li>• <strong>数据大小</strong>：Bit/Byte/KB/MB/GB/TB/PB 多单位实时换算</li>
-                      <li>• <strong>进制换算</strong>：2/8/10/16/32 进制及 2-36 任意自定义进制换算</li>
+                      <li>• <strong>进制换算</strong>：2/8/10/16/32 进制及 2-36 任意自定义进制换算；二进制支持寄存器位宽、字节顺序和字节内位序</li>
                       <li>• <strong>ASCII 码转换</strong>：编辑文本或十进制、十六进制、二进制、八进制数值即可双向实时转换；每项对应一个字符，使用空格、换行、逗号或分号分隔。仅支持标准 ASCII 0–127，不支持中文；控制字符保留但可能不可见，非法输入时其他结果清空，避免误用旧值</li>
                       <li>• <strong>CRC16校验</strong>：Modbus CRC16 校验码计算</li>
                       <li>• <strong>表格工具</strong>：行合并表格生成器 + 后缀公式生成器</li>
@@ -989,6 +978,7 @@ const HelpPage = () => {
                     <p className="text-amber-300 text-xs mb-2">重要：DB 工具源文件必须为绝对地址格式，不支持符号地址源码。</p>
                     <ol className="text-gray-400 text-xs mt-2 space-y-1 list-decimal list-inside">
                       <li>进入“STEP7工具”，选择“DB工具”及需要使用的子工具</li>
+                      <li>源码、通讯表、IO-List 和辅助表格均通过各自的导入按钮选择；点击行内空白不会打开文件选择器</li>
                       <li>在左侧导入 TXT/STL 源码，或切换到“粘贴”后直接粘贴完整源码</li>
                       <li>在右侧导入工具要求的 Excel 表格，确认页面已正确识别源码信息</li>
                       <li>根据需要先执行模块或 DB 扩展，再执行注释写入</li>
@@ -1026,13 +1016,14 @@ const HelpPage = () => {
                     <ol className="text-gray-400 text-xs mt-2 space-y-1 list-decimal list-inside">
                       <li>导入或粘贴非 UDT 的 DET 源码，再导入 STEP7 通讯点表</li>
                       <li>通讯点表中至少应有一个以 DET 开头的 Sheet，且 B2 为 IO-LIST-Tagname、E2 为 PLC-Tagname</li>
-                      <li>如源码出现 DET、DET_TAPE、DET_O2 以外的前缀，先按页面提示选择“普通”或“氧气”结构</li>
+                      <li>如源码出现其他 DET 前缀，先按照页面提示归类为普通或氧气结构。映射表暂未分配 DET_TAPE 号段，通讯表中的 TAPE 数据会跳过，TAPE 源码会中止处理</li>
                       <li>点击“写入注释”，检查未匹配名称后复制或下载结果</li>
                     </ol>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• 写入时按通讯表 E/F 列校验结构体名称和实际 DB；源码数量不足时，在对应 DB 的外层 END_STRUCT 前补声明、END_DATA_BLOCK 前补 BEGIN 初值</li>
                       <li>• 通讯点表 B:E 任一单元格带删除线时不写入注释，并清除源码中已有的行尾注释</li>
                       <li>• 每个 DET DB 必须包含 1 个 SPARE，容量上限为 80 个 DET；只处理源码已有 DB，通讯表中的其他 DB 会跳过并记录，新增完整 DB 仍使用安全扩展功能</li>
+                      <li>• 普通 DET 使用 DB/FC60–99，DET_O2 使用 DB/FC54–59；源码网络中的 DET 结构体 DB 必须与外层 FC 同号。氧气旧 DB/FC89 会迁移至 DB/FC59</li>
                     </ul>
                   </div>
                   <div className="border-t border-gray-600 pt-3">
@@ -1047,43 +1038,44 @@ const HelpPage = () => {
                       <li>• 工具仅适用于 UDT 结构体，只替换 UDT 声明行尾注释</li>
                       <li>• 通讯点表 B:D 任一单元格带删除线时不写入注释，并清除源码中已有的行尾注释</li>
                       <li>• 写入时按通讯表 C/D 列校验结构体名称和实际 DB；源码数量不足时只在对应 DB 的声明区和 BEGIN 初值区补齐，不改动块首尾及其他 STL 文本</li>
-                      <li>• 设备编号不要求从 001 开始；工具会联合分析多条名称，也支持 EQ32 这类以数字结尾的设备类型</li>
+                      <li>• 工具会联合分析多条名称推断设备类型和编号宽度，设备编号可以从 001 以外的数字开始</li>
                       <li>• VG/PSG、ACS/MJ、PA/PAS/GB 按同类设备匹配；GE Sheet 支持 GC/GR/BSGS/BSGR/VDB/VMB/VDP/VMP，风机、门禁和广播使用对应中文 Sheet 名</li>
-                      <li>• 支持 GE、FAN、VG/PSG、ACS/MJ、PA/PAS/GB，以及 PT、HT、FM 等使用设备类型同名或同前缀 Sheet 的 UDT</li>
-                      <li>• 只处理源码已有 DB，通讯表中的其他 DB 会跳过并记录；新增完整 DB 仍通过安全扩展功能完成，并从现有最大编号继续命名</li>
+                      <li>• 支持 EMO、EQ/SEI、UVIR、PT/HT/TT、VG/PSG、LAU、FAN/EEF、MJ/ACS、PA/PAS/GB 和 GE</li>
+                      <li>• 源码及通讯表 D 列必须符合对应设备类型号段。通讯表中号位合法但源码未包含的 DB 会跳过并记录</li>
+                      <li>• DET 和 UDT 整块扩展均检查允许号段及连续可用容量，超限中止。确认前须核对目标 CPU 的实际块占用，风机、门禁、广播共享 DB214–219</li>
                     </ul>
                   </div>
                   <div className="border-t border-gray-600 pt-3">
                     <h4 className="text-sm font-medium text-orange-400 mb-2">FC EMO处理块</h4>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
-                      <li>• 仅导入使用绝对地址的 STL 源码；工具只处理包含 `CALL FC 111` 和 EMO 参数的网络</li>
+                      <li>• 仅导入使用绝对地址的 STL 源码；工具识别新旧 EMO 网络，输出外层 FC121、内部 FC120、结构体 DB121</li>
                       <li>• 同时导入以 EMO 开头的 STEP7 通讯点表和 IO-List，通讯表 E 列编号必须从 EMO001 连续</li>
                       <li>• 通讯表 B 列为空或带删除线表示对应 EMO 已删除，结果会删除该网络但保留后续有效编号</li>
                       <li>• NC/NO 地址从 IO-List 的 J 列读取并固定写入 DB3；标题会去除“常开触点/常闭触点”后缀</li>
-                      <li>• LAU 和 GE 接口生成后保持 SPARE，需在 STEP7 中按项目联锁要求手动补充</li>
+                      <li>• 外层 FC121、内部 FC120、EMO 结构体 DB121；旧 FC111 调用会迁移到 FC120。LAU/GE 空接口分别使用 DB201.SPARE、DB221.SPARE</li>
                     </ul>
                   </div>
                   <div className="border-t border-gray-600 pt-3">
                     <h4 className="text-sm font-medium text-orange-400 mb-2">FC LAU处理块</h4>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
-                      <li>• 仅导入使用绝对地址的 STL 源码；工具按 `CALL FC 201` 中的 `LAU := DB14.LAUxxx` 识别网络</li>
-                      <li>• 通讯点表必须包含 LAU Sheet，B2 为 IO-LIST-Tagname、C2 为 PLC-Tagname，C 列编号从 LAU001 连续</li>
+                      <li>• 仅导入使用绝对地址且仅含一个外层 FUNCTION FC 的 STL 源码；工具识别 CALL FC200/旧 CALL FC201，输出外层 FC201、内部 FC200、结构体 DB201</li>
+                      <li>• 通讯点表必须包含 LAU Sheet，B2 为 IO-LIST-Tagname、C2 为 PLC-Tagname；C 列须为 LAU 三位编号并从 LAU001 连续，错误格式会定位到单元格</li>
                       <li>• LAU 预设默认跟随“设备类型配置”的当前点数，也可在工具内统一选择红蜂鸣合并、红黄蜂鸣或绿灯独立</li>
                       <li>• 工具按预设生成的 TagName/Description 后缀读取 IO-List；Q 地址固定写入 DB4，网络标题使用排除点位后缀后的 Description</li>
                       <li>• TEST_DI 优先从 IO-List 中对应 LAU 的 TEST 点位读取 I 地址并写为 DB3；找不到 TEST 点位时回退为 `DB5.DBX 0.0`</li>
                       <li>• 勾选“测试按钮常闭”后，TEST_DI 输入操作符由 `A` 改为 `AN`，仍写入 `L 0.5`；未勾选时使用 `A`</li>
-                      <li>• 红蜂鸣合并的 G/BUZZER、红黄蜂鸣的 G 使用 DB14 结构体固定偏移；绿灯独立的 G/Y/R/BUZZER 均从 IO-List 读取</li>
+                      <li>• 红蜂鸣合并的 G/BUZZER、红黄蜂鸣的 G 使用 DB201 结构体固定偏移；绿灯独立的 G/Y/R/BUZZER 均从 IO-List 读取</li>
                       <li>• 通讯表 B 列为空或带删除线时删除对应网络；缺失网络按现有模板扩展，处理结果可清除、复制或下载 TXT</li>
                     </ul>
                   </div>
                   <div className="border-t border-gray-600 pt-3">
                     <h4 className="text-sm font-medium text-orange-400 mb-2">FC GE处理块</h4>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
-                      <li>• 同时导入 STL/TXT、STEP7 通讯点表和 IO-List；一个源码文件可包含多个 `FUNCTION FC ... END_FUNCTION`，网络内部必须固定 `CALL FC 211`</li>
+                      <li>• 同时导入 STL/TXT、STEP7 通讯点表和 IO-List；一个源码文件可包含多个 `FUNCTION FC ... END_FUNCTION`，每个设备网络必须且只能有一个内部调用，输出统一为 FC210</li>
                       <li>• 生成范围由源码决定：源码中只含 GE、风机、门禁或广播中的哪些类别，就只处理和扩展这些类别；通讯表中的其他类别不会生成</li>
                       <li>• 通讯表匹配 GC/GR/BSGS/BSGR/VDB/VMB/VDP/VMP、风机、门禁、广播 Sheet，B2/C2 必须为 IO-LIST-Tagname/PLC-Tagname，D 列提供结构体 DB</li>
-                      <li>• GE0001 起四位连续编号，每 250 个分配一个外层 FC：GE0001–GE0250 为 FC212，GE0251–GE0500 为 FC213；使用到 FC219 后跳过 FC220/FC221/FC222，从 FC223 继续。FAN、门禁、广播仍分别使用 FC220、FC221、FC222</li>
-                      <li>• 通讯表 B 列为空或带删除线时删除对应网络；无法从 B 列 TagName 判断设备类型时，必须逐条选择隔离类型后才能生成</li>
+                      <li>• GE 每 300 个结构体分配同号 DB/FC221–250，FC220 为 GE 总控。风机、门禁、广播分别使用 FC211、FC212、FC213</li>
+                      <li>• 通讯表 B 列为空或带删除线时删除对应网络，此类取消行无需 D 列；有效网络的外层 FC、内部 FC210 和结构体 DB 会按通讯表编号校验。无法从 B 列 TagName 判断设备类型时，必须逐条选择隔离类型后才能生成</li>
                       <li>• IO-List 优先按 O 列 TagName 匹配（忽略大小写、空白并兼容 `-`/`_`）；O 列无匹配时仅回退到唯一的 R 列设备名称行。J 列必须为有效 Q 地址并写入 DB4，TITLE 使用 P 列完整 Description</li>
                       <li>• 匹配点位缺失、重复、O:R 带删除线或 J 列不是 Q 绝对地址时会中止生成；特殊隔离规则仍应在导入 STEP7 前人工复核</li>
                     </ul>
@@ -1092,8 +1084,8 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-orange-400 mb-2">FC 侦测器处理块</h4>
                     <p className="text-amber-300 text-xs mb-2">重要：FC 工具必须使用绝对地址格式的 STL 源文件，不支持符号地址源码。</p>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
-                      <li>• 普通 DET 与 DET_O2 可在同一 STL/TXT 中处理；DET_TAPE 必须单独生成。通讯点表严格使用 B=IO-LIST-Tagname、E=PLC-Tagname、F=DB号-结构体起始字节，外层 FC 和 SPN 地址均以 F 列为准</li>
-                      <li>• 内部 FC 下拉会同步 CALL FC 及 LAU/GE 接口数量；氧气结构可勾选 FC109 斜率专属调用，ALM_MODE 自动为 1</li>
+                      <li>• 普通 DET 使用 DB/FC60–99，DET_O2 使用 DB/FC54–59，两类可同批处理。DET_TAPE 单独生成，F 列填写工程确认的可用编号。通讯点表 B 列为 IO-LIST-Tagname，E 列为 PLC-Tagname，F 列为 DB 号和结构体起始字节。</li>
+                      <li>• 内部 FC 下拉会同步 CALL FC 及 LAU/GE 接口数量，GE 空接口使用 DB221.SPARE；氧气结构可勾选 FC109 斜率专属调用，ALM_MODE 自动为 1</li>
                       <li>• DET 预设支持单模拟量、二段干接、一二段干接、一二故障干接；IO-List O 列精确匹配，_PV 必须为 PIW；_A0/_A1/_A2/_SF 分别写入 ALM0/1/2/FLT 对应的 L 输入，I 位地址转换到 DB3</li>
                       <li>• 预设需要的报警点未在 IO 表找到时，对应 L 输入使用 DB5.DBX 0.0 并在结果日志列为警告；PV 缺失、IO 点 O:R 带删除线、地址非法、重复或 Description 不完整仍中止</li>
                       <li>• 每次生成均会在应用日志目录写入 DET_FC_*.txt 详细处理日志；点击“打开详细日志”可使用系统默认文本程序查看，浏览器运行时则下载并打开日志 TXT</li>
@@ -1104,8 +1096,9 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-orange-400 mb-2">FC VG处理块</h4>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• VG 与 PSG 均表示真空负压表；通讯点表必须且只能使用其中一种别名 Sheet，同时存在 VG 和 PSG Sheet 时会中止生成</li>
-                      <li>• 通讯 Sheet 的 B2/C2 必须为 IO-LIST-Tagname/PLC-Tagname；B/C/D 列分别提供 IO TagName、VG/PSG 结构体编号和实际 DB</li>
-                      <li>• 外层 FC 编号完全保留源码值；一个 STL/TXT 可包含多个连续使用的 VG/PSG 外层 FC，缺失网络统一追加到最后一个 VG/PSG FC，内部固定 `CALL FC 171`</li>
+                      <li>• 通讯 Sheet 的 B2/C2 必须为 IO-LIST-Tagname/PLC-Tagname；B/C/D 列分别提供 IO TagName、VG/PSG 结构体编号和实际 DB。取消行 B 列为空或带删除线时不要求 D 列</li>
+                      <li>• 外层使用 FC181–189，旧外层 FC170/180 自动迁移为 FC181；内部调用统一为 FC180，旧 FC171/181 会迁移。旧 DB17 映射到 DB181，活动点位 DB 需在 DB181–189</li>
+                      <li>• 源码设备网络必须且只能包含一个 FC180 调用；输出会校验外层 FC、CALL 和通讯 D 列结构体 DB，缺失网络仍追加到最后一个 VG/PSG 外层</li>
                       <li>• 通讯表 B 列为空或带删除线时删除对应网络；源码有但通讯表没有的 VG/PSG 网络同样删除，通讯有效但源码缺少的网络按模板扩展</li>
                       <li>• IO-List 按 R 列 Equipment ID 区分大小写精确唯一匹配，J 列 I 位地址转换为 DB3 并写入 L 0.0，P 列删除末尾“_报警”后写入 TITLE</li>
                       <li>• IO 缺失或重复、O:R 删除线、J 列不是 I0.0 至 I8192.7 位地址、P 列为空或不以“_报警”结尾时均中止生成</li>
@@ -1114,10 +1107,10 @@ const HelpPage = () => {
                   <div className="border-t border-gray-600 pt-3">
                     <h4 className="text-sm font-medium text-orange-400 mb-2">FC PT/HT处理块</h4>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
-                      <li>• PT 与 HT/TT 必须分别生成；通讯表匹配 PT 或 HT/TT 前缀 Sheet，不兼容旧版 FM Sheet，同时存在 HT 和 TT Sheet 时中止</li>
-                      <li>• 每个上传外层 FC 通过 `PT := DBx.结构体` 对应一个通讯 Sheet/DB，最多 200 个有效网络；FC 编号按上传源码保留，从 FC160 起并跳过内部 FC161</li>
+                      <li>• 单次生成只能处理 PT 或 HT/TT 一类，工具根据 STL 中的结构体类型选择对应通讯 Sheet。项目两类都有时，请分别使用各自的 STL 运行两次；HT 与 TT 是别名，单次只能选其中一种 Sheet。不兼容旧版 FM Sheet</li>
+                      <li>• 每个上传外层 FC 通过 `PT := DBx.结构体` 对应同号通讯 DB，最多 200 个有效网络；外层使用 FC171–179，旧 FC160/DB30 映射到 FC171/DB171</li>
                       <li>• 通讯 Sheet 的 B2/C2 必须为 IO-LIST-Tagname/PLC-Tagname，D 列必须为 `DB号-结构体起始字节`；SPN_HI/SPN_LO 分别按起始字节 +32/+36 写入</li>
-                      <li>• 内部固定 `CALL FC 161` 和 `PT` 接口，并强制写入 `SIG_MODE := 0`、`AI_IN := 0.000000e+00`；结构体名称保留通讯 C 列的 PT/HT/TT 编号</li>
+                      <li>• 内部固定 `CALL FC 170` 和 `PT` 接口，并强制写入 `SIG_MODE := 0`、`AI_IN := 0.000000e+00`；结构体名称保留通讯 C 列的 PT/HT/TT 编号</li>
                       <li>• IO-List 按 R 列 Equipment ID 区分大小写精确唯一匹配，J 列必须为 PIW0–PIW8192，P 列完整 Description 写入 TITLE</li>
                       <li>• 通讯 B 列为空或删除线时删除网络；有效点位缺失、重复、O:R 删除线、地址或表格格式错误时中止，缺失网络在其对应外层 FC 内按模板补齐</li>
                     </ul>
@@ -1146,6 +1139,7 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-orange-400 mb-2">进制换算器</h4>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• 2、8、10、16、32 进制同时显示，编辑任意字段即可实时换算其他字段</li>
+                      <li>• 二进制可选择 8–256 位寄存器宽度、高/低字节顺序和字节内高/低位顺序；显示按字节分组，输入按当前位序还原</li>
                       <li>• 点击“更多”可输入 2 到 36 的任意整数进制，并参与双向换算</li>
                       <li>• 支持负整数、0-9 与 A-Z 数位，字母不区分大小写；非法数位会提示错误</li>
                     </ul>

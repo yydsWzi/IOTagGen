@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, Download, FileInput, Info, Loader2, Trash2 } from 'lucide-react';
 import { useConfigStore } from '../../store/configStore';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../BusyInteractionGuard';
+import { ImportFileButton } from './ImportFileButton';
 import {
   BUILTIN_STEP7_CFG_IO,
   BUILTIN_STEP7_CFG_SPEC,
@@ -194,7 +195,7 @@ export const AutoConfigTool: React.FC<{ onBack: () => void }> = ({ onBack }) => 
             </div>
           </div>
           {inputMode === 'file' ? (
-            <input ref={fileRef} type="file" accept=".cfg,.txt" onChange={(event) => void handleFileChange(event)} className="block w-full text-sm text-gray-300 file:mr-3 file:rounded file:border-0 file:bg-orange-500 file:px-3 file:py-2 file:text-white" />
+            <ImportFileButton inputRef={fileRef} accept=".cfg,.txt" buttonText="导入 CFG 文件" onChange={(event) => void handleFileChange(event)} />
           ) : (
             <>
               <textarea value={pasteText} onChange={(event) => setPasteText(event.target.value)} className="h-40 w-full rounded border border-gray-600 bg-gray-900 p-3 font-mono text-xs text-gray-200" placeholder="粘贴完整 CFG 文本" />

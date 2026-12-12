@@ -14,7 +14,7 @@ import { useConfigStore } from '../store/configStore';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../components/BusyInteractionGuard';
 import { DetailedLogLink } from '../components/tools/Step7DetailedLog';
 import { planSignalCables } from '../export/tools/SignalCablePlan';
-import { buildSignalSample, buildSignalWorkbooks, readSignalSample, writeSignalWorkbook } from '../export/tools/SignalCableWorkbook';
+import { buildSignalSample, buildSignalWorkbooks, getSignalCableFilename, readSignalSample, writeSignalWorkbook } from '../export/tools/SignalCableWorkbook';
 import { readDetectorPanelTable, type DetectorPanelTable } from '../export/tools/DetectorPanelTable';
 import { createToolLog, downloadFile, isElectron, showSaveDialog, writeFile, type DetectorLogReference } from '../lib/electronExport';
 
@@ -103,7 +103,7 @@ export const SignalTablePage: React.FC = () => {
   };
 
   const generate = (final: boolean) => run(final ? '导出信号拉线表' : '导出设备样表', final ? sample?.name : undefined, async recordPlan => {
-    if (!settings || !importedDetails.length) throw new Error('请先导入 IO 详情表。');
+    if (!source || !settings || !importedDetails.length) throw new Error('请先导入 IO 详情表。');
     if (final && !sample) throw new Error('请先导入修订样表。');
     const invalid = wiringPanel.current?.querySelector('[data-invalid-signal-cable]');
     if (invalid) throw new Error(`${invalid.getAttribute('aria-label')}格式有误，请修正后再导出。`);
@@ -114,7 +114,8 @@ export const SignalTablePage: React.FC = () => {
     if (!devices.length) throw new Error('没有可导出的有效设备。');
     const workbook = final && sample ? buildSignalWorkbooks(devices, sample.workbook, detectorPanel?.table)
       : buildSignalSample(devices, detectorPanel?.table);
-    const filename = `${final ? '信号拉线表' : '信号拉线样表'}_${new Date().toLocaleDateString('sv-SE')}.xlsx`;
+    const filename = final ? getSignalCableFilename(source.file.name)
+      : `信号拉线样表_${new Date().toLocaleDateString('sv-SE')}.xlsx`;
     if (!isElectron()) {
       const data = await writeSignalWorkbook(workbook);
       downloadFile(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);

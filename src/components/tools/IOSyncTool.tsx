@@ -20,6 +20,7 @@ import { Check, Copy, Download, Play, AlertCircle, FileText, FileSpreadsheet, In
 import { IO_DETAIL_COLUMNS, IO_WORKBOOK_TEMPLATE, isIODetailHeaderRow } from '../../export/template/WorkbookTemplateContract';
 import { hasExcelCellStrikethrough, isExcelValueNonEmpty, restoreImportedStrikethrough } from '../../export/tools/ExcelCellUtils';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../BusyInteractionGuard';
+import { ImportFileButton } from './ImportFileButton';
 import { Step7IOListPicker, type Step7IOListSelection, getStep7IOAllowedSheets, getStep7IOPLCOptions } from './Step7IOListContext';
 
 // ==================== 类型定义 ====================
@@ -817,19 +818,15 @@ export const IOSyncTool: React.FC = () => {
               粘贴
             </button>
           </div>
-          <input
-            ref={didoRef}
-            type="file"
+          {sourceMode === 'file' && <ImportFileButton
+            inputRef={didoRef}
             accept=".txt"
+            buttonText="导入 STL 源码"
             onChange={() => {
               setWorkingSource(null);
               void handleAnalyzeModules();
             }}
-            className={`${sourceMode === 'file' ? 'block' : 'hidden'} w-full text-sm text-gray-300
-                file:mr-3 file:py-2 file:px-3 file:rounded file:border-0
-                file:text-sm file:font-medium file:bg-orange-500 file:text-white
-                hover:file:bg-orange-600 transition`}
-          />
+          />}
           <textarea
             ref={pastedSourceRef}
             onChange={() => {

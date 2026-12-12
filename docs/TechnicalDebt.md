@@ -7,7 +7,7 @@
 - `npm run check` 已通过（TypeScript 无增量检查）。
 - 本轮已修复：ESLint CommonJS/ESM 配置冲突、Tailwind 配置格式警告、SlotTable 条件 Hook、IO 详情导入中 AO 分支不可达。
 - 全量 ESLint 仍有约 235 项历史问题，主要集中在 `any`、未使用变量、正则转义和 Hook 依赖。
-- `SignalTablePage` 的 Excel 生成仍未实现；PLC 点位对照表和HMI点表仍为占位，STEP7除DB IO注释同步外的功能仍在开发中。
+- STEP7通讯点表页面支持共享 IO 表导入，通讯点表生成待开发。
 
 ## 优先级定义
 

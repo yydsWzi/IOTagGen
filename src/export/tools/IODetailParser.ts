@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx-js-style';
 import { validateIOTypeAndAddress } from './IOTypeParser';
 import { IO_DETAIL_COLUMNS as C, IO_WORKBOOK_TEMPLATE, isIODetailHeaderRow, validateIOWorkbookTemplate } from '../template/WorkbookTemplateContract';
 import { getExcelCellString, hasExcelCellStrikethrough } from './ExcelCellUtils';
+import { findEquipmentTypeConflicts, formatEquipmentTypeConflict } from './EquipmentTypeConsistency';
 
 export interface ImportedIODetail {
   sheetName: string;
@@ -25,6 +26,7 @@ export interface ImportedIODetail {
 export function parseIODetails(workbook: XLSX.WorkBook) {
   let recognized = false;
   const allDetails: ImportedIODetail[] = [];
+  const consistencySources: Array<{ equipmentId: string; equipmentType: string; sheet: string; row: number }> = [];
   const sheetNames: string[] = [];
   const validationErrors: string[] = [];
 
@@ -92,7 +94,6 @@ export function parseIODetails(workbook: XLSX.WorkBook) {
       if (isIODetailHeaderRow(ws, r)) continue;
       const tagName = ws[XLSX.utils.encode_cell({ r, c: tagNameCol })];
       const tag = getExcelCellString(tagName);
-      if (!tag) continue;
       const cell = (c: number) => ws[XLSX.utils.encode_cell({ r, c })];
       const cancelled = [tagNameCol, descCol, equipTypeCol, equipIdCol].some(c => hasExcelCellStrikethrough(cell(c)));
 
@@ -104,6 +105,18 @@ export function parseIODetails(workbook: XLSX.WorkBook) {
       const loc = ws[XLSX.utils.encode_cell({ r, c: locationCol })];
       const feat = ws[XLSX.utils.encode_cell({ r, c: featureCol })];
       const dev = ws[XLSX.utils.encode_cell({ r, c: deviceCol })];
+
+      if (!cancelled && getExcelCellString(equipType) && getExcelCellString(equipId)) {
+        // Keep the type contract check independent from O-column occupancy.
+        // A hand-edited row with Q/R data but an empty O cell is still a type conflict.
+        consistencySources.push({
+          equipmentId: getExcelCellString(equipId),
+          equipmentType: getExcelCellString(equipType),
+          sheet: sheetName,
+          row: r + 1,
+        });
+      }
+      if (!tag) continue;
 
       const ioTypeResult = validateIOTypeAndAddress(ioTypeCell?.v, ioAddr?.v);
       const ioType = ioTypeResult.ioType ?? (cancelled ? ioTypeResult.typeFromColumn : undefined);
@@ -144,6 +157,14 @@ export function parseIODetails(workbook: XLSX.WorkBook) {
       ? `\n另有 ${validationErrors.length - 20} 条错误未显示。`
       : '';
     throw new Error(`L列 IO Type 与J列 IO Address 校验失败，请修改后重新导入：\n${preview}${remaining}`);
+  }
+  const equipmentTypeConflicts = findEquipmentTypeConflicts(consistencySources);
+  if (equipmentTypeConflicts.length > 0) {
+    const preview = equipmentTypeConflicts.slice(0, 20).map(formatEquipmentTypeConflict).join('\n');
+    const remaining = equipmentTypeConflicts.length > 20
+      ? `\n另有 ${equipmentTypeConflicts.length - 20} 个设备未显示。`
+      : '';
+    throw new Error(`IO详情表中同一 Equipment ID 归属于多个设备类型，无法继续导入：\n${preview}${remaining}`);
   }
   if (!recognized && validateIOWorkbookTemplate(workbook).length) {
     throw new Error('未找到 IO 详情表表头，请选择 IO-List Excel。');

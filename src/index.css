@@ -2,6 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
+input[type="file"] {
+  pointer-events: none;
+  cursor: default;
+}
+
+input[type="file"]::file-selector-button {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+label:has(input[type="file"]) {
+  pointer-events: none;
+}
+
 @layer base {
   body {
     @apply bg-gray-900 text-white;
@@ -47,6 +61,10 @@ html.app-busy body * {
   background: #f5f3ff !important;
 }
 
+.point-check-grid .handsontable td.point-check-row-type-mismatch {
+  background: #fee2e2 !important;
+}
+
 .point-check-grid .handsontable td.point-check-status-cell {
   font-weight: 600;
 }
@@ -69,4 +87,9 @@ html.app-busy body * {
 .point-check-grid .handsontable td.point-check-status-cell.point-check-row-cabinet-mismatch {
   color: #6d28d9 !important;
   background: #ede9fe !important;
+}
+
+.point-check-grid .handsontable td.point-check-status-cell.point-check-row-type-mismatch {
+  color: #b91c1c !important;
+  background: #fecaca !important;
 }

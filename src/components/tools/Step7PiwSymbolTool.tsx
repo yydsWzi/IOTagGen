@@ -5,6 +5,7 @@ import { generateStep7PiwSymbols, parsePiwAsc, type PiwAscSource } from '../../e
 import { downloadFile } from '../../lib/electronExport';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../BusyInteractionGuard';
 import { getStep7IOAllowedSheets, Step7IOListPicker, type Step7IOListSelection } from './Step7IOListContext';
+import { ImportFileButton } from './ImportFileButton';
 
 export function Step7PiwSymbolTool({ onBack }: { onBack: () => void }) {
   const [name, setName] = useState('');
@@ -15,6 +16,7 @@ export function Step7PiwSymbolTool({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const ioRef = useRef<HTMLInputElement>(null);
+  const sourceRef = useRef<HTMLInputElement>(null);
 
   const invalidate = () => {
     setResult(null);
@@ -79,11 +81,10 @@ export function Step7PiwSymbolTool({ onBack }: { onBack: () => void }) {
         上传目标 PLC 的完整 ASC 和 IO-List。工具自动读取有注释且无删除线的 AI 点位，新增缺少的 PIW，核对已有 PIW，并在日志中列出差异。
       </p>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <label className="space-y-2 text-sm text-gray-300">
+        <div className="space-y-2 text-sm text-gray-300">
           <span className="flex items-center gap-1.5"><FileText size={16} className="text-orange-400" />STEP7 符号表 ASC</span>
-          <input type="file" accept=".asc" disabled={busy} onChange={(event) => void loadSource(event.target.files?.[0])}
-            className="block w-full text-sm text-gray-300 file:mr-3 file:rounded file:border-0 file:bg-orange-500 file:px-3 file:py-2 file:text-white" />
-        </label>
+          <ImportFileButton inputRef={sourceRef} accept=".asc" disabled={busy} buttonText="导入 ASC 文件" onChange={(event) => void loadSource(event.target.files?.[0])} />
+        </div>
         <div className="space-y-2">
           <p className="text-sm text-gray-300">IO-List Excel</p>
           <Step7IOListPicker inputRef={ioRef} selection={selection} disabled={busy} hideLabel

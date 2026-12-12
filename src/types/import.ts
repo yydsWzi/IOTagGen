@@ -61,7 +61,16 @@ export interface InvalidPresetRemarkError {
   message: string;
 }
 
-export type ImportValidationError = EmptyFieldError | UnknownDeviceTypeError | UnknownCabinetError | InvalidTestButtonError | InvalidExpansionValveError | InvalidValveCountError | InvalidPresetRemarkError;
+export interface MixedEquipmentTypeError {
+  type: 'mixed_equipment_type';
+  rowNumber: number;
+  deviceName: string;
+  deviceTypeName: string;
+  existingDeviceTypeName: string;
+  existingRowNumber: number;
+}
+
+export type ImportValidationError = EmptyFieldError | UnknownDeviceTypeError | UnknownCabinetError | InvalidTestButtonError | InvalidExpansionValveError | InvalidValveCountError | InvalidPresetRemarkError | MixedEquipmentTypeError;
 
 /**
  * 阀门数量备注解析结果

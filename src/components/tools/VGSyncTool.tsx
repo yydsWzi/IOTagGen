@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { STEP7_BLOCKS, renumberStep7Call, renumberStep7Function, mappedStep7DbNumber, inStep7Range } from './Step7BlockNumbers';
 import * as XLSX from 'xlsx-js-style';
 import {
   AlertCircle,
@@ -48,6 +49,8 @@ interface NetworkBlock {
   end: number;
   id: string;
   body: string;
+  callNumber?: number;
+  dbNumber?: number;
 }
 
 interface FunctionBlock {
@@ -101,24 +104,36 @@ export function readVGCommunicationWorkbook(workbook: XLSX.WorkBook): VGCommunic
     for (let row = 2; row <= range.e.r; row++) {
       const cell = (column: number) => sheet[XLSX.utils.encode_cell({ r: row, c: column })];
       const rawId = getExcelCellString(cell(2));
-      if (!rawId || /^SPARE(?:_|$)/i.test(rawId)) continue;
+      const tagCell = cell(1);
+      const tag = getExcelCellString(tagCell);
+      const cancelled = !tag || hasExcelCellStrikethrough(tagCell);
+      if (!rawId || /^SPARE(?:_|$)/i.test(rawId)) {
+        if (!rawId && !cancelled) throw new Error(`${sheetName}!C${row + 1} 缺少 PLC-Tagname（VG/PSG 编号）`);
+        continue;
+      }
       if (!VG_ID_PATTERN.test(rawId)) {
-        throw new Error(`${sheetName} 第 ${row + 1} 行 PLC-Tagname 必须为 VG 或 PSG 加数字编号，实际为 ${rawId}`);
+        if (cancelled) continue;
+        throw new Error(`${sheetName}!C${row + 1} 的 PLC-Tagname 必须为 VG 或 PSG 加数字编号，实际为 ${rawId}`);
       }
       const id = rawId.toUpperCase();
       if (items.has(id)) throw new Error(`通讯点表 PLC-Tagname 重复：${id}`);
-      const tagCell = cell(1);
-      const tag = getExcelCellString(tagCell);
-      const dbText = getExcelCellString(cell(3));
-      const dbMatch = dbText.match(/^DB\s*(\d+)(?:\s*-\s*\d+)?$/i);
-      if (!dbMatch) {
-        throw new Error(`${sheetName} 第 ${row + 1} 行 D 列必须为 DB 编号或 DB号-偏移，实际为 ${dbText || '空'}`);
+      let dbNumber = 0;
+      if (!cancelled) {
+        const dbText = getExcelCellString(cell(3));
+        const dbMatch = dbText.match(/^DB\s*(\d+)(?:\s*-\s*\d+)?$/i);
+        if (!dbMatch) {
+          throw new Error(`${sheetName}!D${row + 1} 必须为 DB 编号或 DB号-偏移，实际为 ${dbText || '空'}`);
+        }
+        dbNumber = mappedStep7DbNumber('VG', Number(dbMatch[1]));
+        if (!inStep7Range(dbNumber, [STEP7_BLOCKS.vg.first, STEP7_BLOCKS.vg.last])) {
+          throw new Error(`${sheetName}!D${row + 1}（${id}）使用 DB${dbNumber}，应使用 DB181–DB189；旧 DB17 会迁移至 DB181`);
+        }
       }
       items.set(id, {
         id,
         tag,
-        dbNumber: Number(dbMatch[1]),
-        cancelled: !tag || hasExcelCellStrikethrough(tagCell),
+        dbNumber,
+        cancelled,
         sheetName,
       });
     }
@@ -222,9 +237,21 @@ function parseFunctions(lines: string[], newline: string): FunctionBlock[] {
       let networkEnd = networkStart + 1;
       while (networkEnd < end && !/^\s*NETWORK\s*$/i.test(lines[networkEnd])) networkEnd++;
       const body = lines.slice(networkStart, networkEnd).join(newline);
-      const id = body.match(/VG\s*:=\s*DB\d+\.([A-Za-z0-9_]+)/i)?.[1]?.toUpperCase() || '';
+      const hasVgParameter = /\bVG\s*:=/i.test(body);
+      const reference = body.match(/\bVG\s*:=\s*DB(\d+)\.([A-Za-z0-9_]+)/i);
+      if (hasVgParameter && !reference) throw new Error(`FC${match[1]} 中的 VG 参数必须引用 DB号.VG/PSG编号`);
+      const id = reference?.[2]?.toUpperCase() || '';
       if (id && !VG_ID_PATTERN.test(id)) throw new Error(`FC${match[1]} 中 VG 结构体编号格式错误：${id}`);
-      networks.push({ start: networkStart, end: networkEnd, id, body });
+      let callNumber: number | undefined;
+      if (id) {
+        const calls = [...body.matchAll(/CALL\s+FC\s+(\d+)\s*\(/gi)];
+        const acceptedCalls: readonly number[] = [STEP7_BLOCKS.vg.inner, STEP7_BLOCKS.vg.legacyInner, STEP7_BLOCKS.vg.previousInner];
+        if (calls.length !== 1 || !acceptedCalls.includes(Number(calls[0]?.[1]))) {
+          throw new Error(`${id} 网络必须且只能调用 FC${STEP7_BLOCKS.vg.inner}（兼容旧 FC${STEP7_BLOCKS.vg.legacyInner}/FC${STEP7_BLOCKS.vg.previousInner}）`);
+        }
+        callNumber = Number(calls[0][1]);
+      }
+      networks.push({ start: networkStart, end: networkEnd, id, body, callNumber, dbNumber: reference ? Number(reference[1]) : undefined });
       networkStart = networkEnd - 1;
     }
     const firstNetwork = networks[0]?.start ?? end;
@@ -253,8 +280,8 @@ function replaceAlarmInput(block: string, id: string, address: string): string {
 
 function updateNetwork(source: string, item: VGCommunicationItem, ioItem: VGIoItem): string {
   const call = source.match(/CALL\s+FC\s+(\d+)\s*\(/i);
-  if (!call || Number(call[1]) !== 171) throw new Error(`${item.id} 网络内部必须固定 CALL FC 171`);
-  let updated = source;
+  if (!call || ![STEP7_BLOCKS.vg.inner, STEP7_BLOCKS.vg.legacyInner, STEP7_BLOCKS.vg.previousInner].some(number => number === Number(call[1]))) throw new Error(`${item.id} 网络内部必须固定 CALL FC 180`);
+  let updated = renumberStep7Call(source, STEP7_BLOCKS.vg.inner, Number(call[1]));
   if (!/^TITLE\s*=.*$/im.test(updated)) throw new Error(`${item.id} 网络缺少 TITLE`);
   updated = updated.replace(/^TITLE\s*=.*$/im, `TITLE =${item.id}  //${ioItem.description}`);
   updated = replaceAlarmInput(updated, item.id, ioItem.inputAddress);
@@ -263,8 +290,14 @@ function updateNetwork(source: string, item: VGCommunicationItem, ioItem: VGIoIt
   return updated.replace(structurePattern, `$1DB${item.dbNumber}.${item.id}$2`);
 }
 
+function isLegacyVgOuter(number: number): boolean {
+  return number === STEP7_BLOCKS.vg.legacyOuter || number === STEP7_BLOCKS.vg.previousOuter;
+}
+
 function renderFunction(block: FunctionBlock, networks: string[], newline: string): string {
-  return [...block.prefix, ...networks.flatMap((network) => network.split(newline)), ...block.tail].join(newline);
+  const text = [...block.prefix, ...networks.flatMap((network) => network.split(newline)), ...block.tail].join(newline);
+  return isLegacyVgOuter(block.number) && block.networks.some(network => network.id)
+    ? renumberStep7Function(text, STEP7_BLOCKS.vg.first) : text;
 }
 
 export function processVGSource(
@@ -276,6 +309,16 @@ export function processVGSource(
   const lines = source.split(/\r?\n/);
   const functions = parseFunctions(lines, newline);
   const vgFunctions = functions.filter((block) => block.networks.some((network) => Boolean(network.id)));
+  for (const block of vgFunctions) {
+    if (!isLegacyVgOuter(block.number) &&
+        !inStep7Range(block.number, [STEP7_BLOCKS.vg.first, STEP7_BLOCKS.vg.last])) {
+      throw new Error(`VG/PSG 外层 FC${block.number} 无效，应使用 FC181–189`);
+    }
+  }
+  const migrated = vgFunctions.filter((block) => isLegacyVgOuter(block.number));
+  if (migrated.length > 1 || (migrated.length === 1 && functions.some((block) => block.number === STEP7_BLOCKS.vg.first))) {
+    throw new Error('旧 VG 外层迁移至 FC181 后会与源码中的其他块重号');
+  }
   const templateNetwork = vgFunctions.flatMap((block) => block.networks).find((network) => Boolean(network.id));
   if (!templateNetwork || !vgFunctions.length) {
     throw new Error('STL 源文件中未找到包含 VG := DBx.VGxxx/PSGxxx 的网络模板');
@@ -293,6 +336,8 @@ export function processVGSource(
   }
 
   const activeItems = [...communication.values()].filter((item) => !item.cancelled);
+  const invalidDb = activeItems.find((item) => !inStep7Range(item.dbNumber, [STEP7_BLOCKS.vg.first, STEP7_BLOCKS.vg.last]));
+  if (invalidDb) throw new Error(`${invalidDb.sheetName} 的 ${invalidDb.id} 使用 DB${invalidDb.dbNumber}，应使用 DB181–189`);
   const activeSet = new Set(activeItems.map((item) => item.id));
   const missingItems = activeItems.filter((item) => !sourceIds.has(item.id));
   const targetFunction = vgFunctions[vgFunctions.length - 1];
@@ -328,12 +373,27 @@ export function processVGSource(
     cursor = block.end + 1;
   }
   output.push(...lines.slice(cursor));
+  const renderedText = output.join(newline);
+  const verifiedFunctions = parseFunctions(renderedText.split(/\r?\n/), newline);
+  for (const block of verifiedFunctions) {
+    for (const network of block.networks) {
+      if (!network.id) continue;
+      const item = communication.get(network.id);
+      if (!item || item.cancelled) throw new Error(`${network.id} 输出网络缺少有效通讯表配置`);
+      if (!inStep7Range(block.number, [STEP7_BLOCKS.vg.first, STEP7_BLOCKS.vg.last])) {
+        throw new Error(`${network.id} 输出外层 FC${block.number} 不在 FC181–FC189 号段内`);
+      }
+      if (network.callNumber !== STEP7_BLOCKS.vg.inner || network.dbNumber !== item.dbNumber) {
+        throw new Error(`${network.id} 输出编号不一致：要求内部 FC${STEP7_BLOCKS.vg.inner}、DB${item.dbNumber} 结构体引用`);
+      }
+    }
+  }
   return {
-    text: output.join(newline),
+    text: renderedText,
     updated: activeItems.length - missingItems.length,
     added: missingItems.length,
     removed: [...sourceIds].filter((id) => !communication.has(id) || communication.get(id)?.cancelled).length,
-    functionNumbers: vgFunctions.map((block) => block.number),
+    functionNumbers: vgFunctions.map((block) => isLegacyVgOuter(block.number) ? STEP7_BLOCKS.vg.first : block.number),
   };
 }
 
@@ -422,7 +482,7 @@ export const VGSyncTool: React.FC = () => {
     <div className="space-y-5">
       <div className="bg-gray-700/30 rounded-lg p-3 flex gap-2 text-sm text-gray-300">
         <Info size={18} className="text-orange-400 flex-shrink-0" />
-        <p>VG 与 PSG 均表示真空负压表。工具保留源码外层 FC 编号，跨多个 FC 同步 VG/PSG 网络；内部固定 CALL FC 171，仅更新 TITLE、写入 L 0.0 的 DB3 地址和 VG 结构体引用。</p>
+        <p>VG 与 PSG 均表示真空负压表。外层使用 FC181–189，旧 FC170 和上一版 VG FC180 自动迁移为 FC181，内部调用 FC180；通讯点表旧 DB17 自动迁移为 DB181。</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

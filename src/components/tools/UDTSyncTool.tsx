@@ -1,8 +1,11 @@
 import React, { useRef, useState } from 'react';
+import { assertStep7DbRange, describeStep7DbExtension, mappedStep7DbNumber, planStep7DbExtension, renumberStep7DataBlocks, step7UdtDbRanges } from './Step7BlockNumbers';
 import * as XLSX from 'xlsx-js-style';
 import { AlertCircle, Check, Copy, Download, FileSpreadsheet, FileText, Info, Play, Trash2 } from 'lucide-react';
 import { hasExcelCellStrikethrough, restoreImportedStrikethrough } from '../../export/tools/ExcelCellUtils';
+import { ImportFileButton } from './ImportFileButton';
 import { isGECommunicationSheetName } from './Step7DeviceSheetUtils';
+import { BusyInteractionGuard, waitForBusyGuardPaint } from '../BusyInteractionGuard';
 import {
   completeExistingDbStructures,
   DbStructureAssignment,
@@ -32,6 +35,7 @@ interface RawUdtDbBlock {
 }
 
 const DEVICE_ALIASES: Record<string, string[]> = {
+  EQ: ['EQ', 'SEI'], SEI: ['EQ', 'SEI'], FAN: ['FAN', 'EEF'], EEF: ['FAN', 'EEF'],
   VG: ['VG', 'PSG'], PSG: ['VG', 'PSG'],
   ACS: ['ACS', 'MJ'], MJ: ['ACS', 'MJ'],
   PA: ['PA', 'PAS', 'GB'], PAS: ['PA', 'PAS', 'GB'], GB: ['PA', 'PAS', 'GB'],
@@ -54,9 +58,11 @@ function inferDeviceType(names: string[]): { deviceType: string; width: number }
     if (!prefixes[0] || prefixes.some((prefix) => prefix !== prefixes[0])) continue;
     const numbers = trailingRuns.map((digits) => Number(digits.slice(-width)));
     if (numbers.some((value) => !Number.isSafeInteger(value))) continue;
-    if (numbers.some((value, index) => index > 0 && value <= numbers[index - 1])) continue;
+    if (new Set(numbers).size !== numbers.length) continue;
     candidates.push({ deviceType: prefixes[0], width, startsWithZero: trailingRuns[0].slice(-width).startsWith('0') });
   }
+  const mapped = candidates.find((candidate) => step7UdtDbRanges(candidate.deviceType).length > 0);
+  if (mapped) return mapped;
   const zeroPadded = candidates.filter((candidate) => candidate.startsWithZero);
   if (zeroPadded.length > 0) {
     const inferred = zeroPadded[zeroPadded.length - 1];
@@ -66,10 +72,10 @@ function inferDeviceType(names: string[]): { deviceType: string; width: number }
     const inferred = candidates[0];
     return { deviceType: inferred.deviceType, width: inferred.width };
   }
-  throw new Error('无法从多条 UDT 结构体名称中确定唯一的设备类型和递增编号');
+  throw new Error('无法从 UDT 结构体名称中识别统一的设备类型和不重复的编号');
 }
 
-export function analyzeUdtSource(text: string): { blocks: UdtDbBlock[]; deviceType: string; aliases: string[]; structuresPerDb: number } {
+function parseUdtSource(text: string): { blocks: UdtDbBlock[]; deviceType: string; aliases: string[]; structuresPerDb: number } {
   const lines = text.split(/\r?\n/);
   const rawBlocks: RawUdtDbBlock[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -99,15 +105,25 @@ export function analyzeUdtSource(text: string): { blocks: UdtDbBlock[]; deviceTy
     numberWidth: inferred.width,
   }));
   const structuresPerDb = Math.max(...blocks.map((block) => block.names.length));
-  return { blocks, deviceType, aliases: DEVICE_ALIASES[deviceType] || [deviceType], structuresPerDb };
+  const aliases = DEVICE_ALIASES[deviceType] || [deviceType];
+  return { blocks, deviceType, aliases, structuresPerDb };
+}
+
+export function analyzeUdtSource(text: string) {
+  const analysis = parseUdtSource(text);
+  const ranges = step7UdtDbRanges(analysis.deviceType);
+  for (const block of analysis.blocks) {
+    assertStep7DbRange(analysis.deviceType, block.dbNumber, ranges, `源码第 ${block.start + 1} 行（${block.names[0]}）`);
+  }
+  return analysis;
 }
 
 function matchesDeviceSheet(sheetName: string, deviceType: string, aliases: string[]): boolean {
   const normalized = sheetName.trim().toUpperCase();
   if (deviceType === 'GE') return isGECommunicationSheetName(normalized);
-  if (deviceType === 'FAN') return normalized.includes('风机');
-  if (['ACS', 'MJ'].includes(deviceType)) return normalized.includes('门禁');
-  if (['PA', 'PAS', 'GB'].includes(deviceType)) return normalized.includes('广播');
+  if (aliases.includes('FAN') && normalized.includes('风机')) return true;
+  if (['ACS', 'MJ'].includes(deviceType) && normalized.includes('门禁')) return true;
+  if (['PA', 'PAS', 'GB'].includes(deviceType) && normalized.includes('广播')) return true;
   return aliases.some((alias) => normalized.startsWith(alias));
 }
 
@@ -125,6 +141,7 @@ export function parseUdtCommunicationData(
   if (sheetNames.length === 0) throw new Error(`通讯点表中未找到设备类型 ${deviceType} 对应的工作表`);
   const comments = new Map<string, string>();
   const assignments: DbStructureAssignment[] = [];
+  const dbRanges = step7UdtDbRanges(deviceType);
   for (const sheetName of sheetNames) {
     const sheet = workbook.Sheets[sheetName];
     const b2 = String(sheet?.B2?.v ?? '').trim();
@@ -135,7 +152,8 @@ export function parseUdtCommunicationData(
     const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
     for (let row = 2; row <= range.e.r; row++) {
       const plcName = String(sheet[XLSX.utils.encode_cell({ r: row, c: 2 })]?.v ?? '').trim();
-      if (!plcName || !aliases.some((alias) => plcName.toUpperCase().startsWith(alias))) continue;
+      const normalized = plcName.toUpperCase();
+      if (!aliases.some((alias) => normalized.startsWith(alias) && /^\d+$/.test(normalized.slice(alias.length)))) continue;
       const isDeleted = Array.from({ length: 3 }, (_, offset) =>
         sheet[XLSX.utils.encode_cell({ r: row, c: 1 + offset })],
       ).some(hasExcelCellStrikethrough);
@@ -143,10 +161,10 @@ export function parseUdtCommunicationData(
       if (comments.has(plcName)) throw new Error(`PLC-Tagname 重复：${plcName}`);
       comments.set(plcName, isDeleted ? '' : comment);
       const dbValue = String(sheet[XLSX.utils.encode_cell({ r: row, c: 3 })]?.v ?? '').trim();
-      assignments.push({
-        name: plcName,
-        dbNumber: parseCommunicationDbNumber(dbValue, `${sheetName}!D${row + 1}`),
-      });
+      const location = `${sheetName}!D${row + 1}（${plcName}）`;
+      const dbNumber = mappedStep7DbNumber(deviceType, parseCommunicationDbNumber(dbValue, location));
+      assertStep7DbRange(deviceType, dbNumber, dbRanges, location);
+      assignments.push({ name: plcName, dbNumber });
     }
   }
   return { comments, assignments };
@@ -161,6 +179,10 @@ export function parseUdtCommunicationWorkbook(
 }
 
 export function completeUdtStructures(text: string, assignments: DbStructureAssignment[]) {
+  const { deviceType } = analyzeUdtSource(text);
+  for (const { name, dbNumber } of assignments) {
+    assertStep7DbRange(deviceType, dbNumber, step7UdtDbRanges(deviceType), `通讯点表结构体 ${name}`);
+  }
   const completed = completeExistingDbStructures(text, assignments, {
     declarationName: (line) => line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*\d+)\s*:\s*UDT\s+\d+\s*;/i)?.[1] || null,
     declarationEnd: singleLineDeclarationEnd,
@@ -186,23 +208,34 @@ export function writeUdtComments(text: string, comments: Map<string, string>): {
   return { text: result, matched, missing };
 }
 
+function migrateUdtDbSource(source: string): string {
+  const { blocks, deviceType } = parseUdtSource(source);
+  const migrated = renumberStep7DataBlocks(source, blocks, (block) => mappedStep7DbNumber(deviceType, block.dbNumber));
+  analyzeUdtSource(migrated);
+  return migrated;
+}
+
+function nextUdtDb({ blocks, deviceType }: ReturnType<typeof analyzeUdtSource>, count: number, startDb?: number): number {
+  return planStep7DbExtension(deviceType, blocks.map((block) => block.dbNumber), count, step7UdtDbRanges(deviceType), startDb);
+}
+
 export function extendUdtDbBlocks(text: string, addCount: number, startDb?: number): string {
   if (!Number.isInteger(addCount) || addCount < 1) throw new Error('新增 DB 块数必须是正整数');
+  text = migrateUdtDbSource(text);
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/\r?\n/);
   const analysis = analyzeUdtSource(text);
   const template = analysis.blocks.find((block) => block.names.length === analysis.structuresPerDb)
     || analysis.blocks[analysis.blocks.length - 1];
   const templateLines = lines.slice(template.start, template.end + 1);
-  const maxDb = Math.max(...analysis.blocks.map((block) => block.dbNumber));
-  const firstDb = startDb ?? maxDb + 1;
-  let nextIndex = Math.max(...analysis.blocks.flatMap((block) => block.names).map((name) => Number(name.match(/(\d+)$/)?.[1] || 0))) + 1;
+  const firstDb = nextUdtDb(analysis, addCount, startDb);
+  let nextIndex = Math.max(...analysis.blocks.flatMap((block) => block.names.map((name) => Number(name.slice(-block.numberWidth))))) + 1;
   const appended: string[] = [];
   for (let offset = 1; offset <= addCount; offset++) {
     const replacements = new Map<string, string>();
     template.names.forEach((name) => replacements.set(name, `${analysis.deviceType}${String(nextIndex++).padStart(template.numberWidth, '0')}`));
     const clone = templateLines.map((line, index) => {
-      let updated = index === 0 ? line.replace(/(DATA_BLOCK\s+DB\s+)\d+/i, `$1${firstDb + offset - 1}`) : line;
+      let updated = index === 0 ? line.replace(/(DATA_BLOCK\s+DB\s+)\d+/i, (_match, prefix) => prefix + (firstDb + offset - 1)) : line;
       replacements.forEach((replacement, source) => { updated = updated.replace(new RegExp(`\\b${source}\\b`, 'g'), replacement); });
       if (/^\s*[A-Za-z_][A-Za-z0-9_]*\d+\s*:\s*UDT\s+\d+\s*;/.test(updated)) updated = updated.replace(/\/\/.*$/, '//');
       return updated;
@@ -224,6 +257,7 @@ export const UDTSyncTool: React.FC = () => {
   const [logs, setLogs] = useState<string[]>([]);
   const [addCount, setAddCount] = useState(1);
   const [copied, setCopied] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
   const [extensionStartDb, setExtensionStartDb] = useState<number | null>(null);
   const [pendingExtension, setPendingExtension] = useState<PendingUdtExtension | null>(null);
   // workingSource 只保存已完成处理的源码；扩展参数等待“写入注释”统一执行。
@@ -233,14 +267,30 @@ export const UDTSyncTool: React.FC = () => {
     if (mode === 'paste') { const value = pasteRef.current?.value || ''; if (!value) throw new Error('请先粘贴 STL 源码'); return value; }
     const file = sourceRef.current?.files?.[0]; if (!file) throw new Error('请选择 STL 源码文件'); return file.text();
   };
-  const source = async () => workingSource ?? rawSource();
-  const analyze = async () => { try { setWorkingSource(null); setPendingExtension(null); const next = analyzeUdtSource(await rawSource()); setAnalysis(next); setError(''); } catch (e: any) { setAnalysis(null); setError(e.message); } };
-  const process = async () => {
-    setError(''); setLogs([]); setCopied(false);
+  const source = async () => workingSource ?? migrateUdtDbSource(await rawSource());
+  const resetSourceState = () => {
+    setWorkingSource(null);
+    setPendingExtension(null);
+    setExtensionStartDb(null);
+    setAnalysis(null);
+    setResult('');
+  };
+  const analyze = async () => {
     try {
+      const migrated = migrateUdtDbSource(await rawSource());
+      setAnalysis(analyzeUdtSource(migrated));
+      setError('');
+    } catch (e: any) { setAnalysis(null); setError(e.message); }
+  };
+  const process = async () => {
+    if (isProcessing) return;
+    setIsProcessing(true);
+    setError(''); setLogs([]); setCopied(false); setResult('');
+    try {
+      await waitForBusyGuardPaint();
       const table = tableRef.current?.files?.[0]; if (!table) throw new Error('请选择 STEP7 通讯点表');
-      const current = analysis || analyzeUdtSource(await source());
       const currentSource = await source();
+      const current = analyzeUdtSource(currentSource);
       const sourceWithExtension = pendingExtension
         ? extendUdtDbBlocks(currentSource, pendingExtension.addCount, pendingExtension.startDb)
         : currentSource;
@@ -262,20 +312,52 @@ export const UDTSyncTool: React.FC = () => {
         ...(written.missing.length ? [`未匹配 ${written.missing.length} 个：${written.missing.join('、')}`] : []),
       ]);
     } catch (e: any) { setError(e.message); }
+    finally { setIsProcessing(false); }
   };
-  const requestExtension = async () => { setError(''); try { const current = analysis || analyzeUdtSource(await source()); setAnalysis(current); setExtensionStartDb(Math.max(...current.blocks.map((block) => block.dbNumber)) + 1); } catch (e: any) { setError(e.message); } };
-  const extend = async () => { setError(''); setCopied(false); try { if (!extensionStartDb || !Number.isInteger(extensionStartDb) || extensionStartDb < 1) throw new Error('安全起始 DB 编号必须是正整数'); const current = analysis || analyzeUdtSource(await source()); setPendingExtension({ addCount, startDb: extensionStartDb }); setResult(''); setLogs((v) => [...v, `已确认扩展 ${addCount} 个 DB（${Array.from({ length: addCount }, (_, index) => extensionStartDb + index).join('、')}），每 DB ${current.structuresPerDb} 个实际结构体 + 1 个 SPARE；请点击“写入注释”执行扩展并生成最终结果`]); setExtensionStartDb(null); } catch (e: any) { setError(e.message); } };
+  const requestExtension = async () => {
+    setError(''); setExtensionStartDb(null); setPendingExtension(null);
+    try {
+      const current = analyzeUdtSource(await source());
+      setAnalysis(current);
+      setExtensionStartDb(nextUdtDb(current, addCount));
+    } catch (e: any) { setError(e.message); }
+  };
+  const extend = async () => {
+    setError(''); setCopied(false);
+    try {
+      if (extensionStartDb === null) return;
+      const current = analyzeUdtSource(await source());
+      const startDb = nextUdtDb(current, addCount, extensionStartDb);
+      setPendingExtension({ addCount, startDb });
+      setResult('');
+      setLogs((v) => [...v, `已确认扩展 ${addCount} 个 DB，从 DB${startDb} 开始，每 DB ${current.structuresPerDb} 个实际结构体 + 1 个 SPARE。请点击“写入注释”执行。`]);
+      setExtensionStartDb(null);
+    } catch (e: any) { setError(e.message); }
+  };
   const clear = () => { if (sourceRef.current) sourceRef.current.value = ''; if (tableRef.current) tableRef.current.value = ''; if (pasteRef.current) pasteRef.current.value = ''; setAnalysis(null); setWorkingSource(null); setPendingExtension(null); setResult(''); setLogs([]); setError(''); setCopied(false); setExtensionStartDb(null); };
   const copy = async () => { await navigator.clipboard.writeText(result); setCopied(true); };
   const download = () => { const url = URL.createObjectURL(new Blob([result], { type: 'text/plain;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = 'UDT_ALL.txt'; a.click(); URL.revokeObjectURL(url); };
 
   return <div className="space-y-5">
-    <div className="bg-gray-700/30 rounded-lg p-3 flex gap-2 text-sm text-gray-300"><Info size={18} className="text-orange-400 flex-shrink-0" /><div className="space-y-1"><p>仅适用于 UDT 结构体。请确保通讯点表 PLC-Tagname 和 D 列实际 DB 正确；源码数量不足时会在对应 DB 内补齐声明和 BEGIN 初值。B:D 任一单元格带删除线时不写入注释，并会清除源码中已有的行尾注释。</p><p className="text-xs text-gray-400">支持设备类型：GE、FAN、VG/PSG、ACS/MJ、PA/PAS/GB，以及 PT、HT、FM 等使用设备类型同名或同前缀 Sheet 的 UDT。GE Sheet 支持 GC/GR/BSGS/BSGR/VDB/VMB/VDP/VMP；FAN、ACS/MJ、PA/PAS/GB 分别兼容风机、门禁、广播 Sheet。</p></div></div>
+    <BusyInteractionGuard active={isProcessing} />
+    <div className="bg-gray-700/30 rounded-lg p-3 flex gap-2 text-sm text-gray-300"><Info size={18} className="text-orange-400 flex-shrink-0" /><div className="space-y-1"><p>仅适用于 UDT 结构体。源码和通讯点表 D 列的实际 DB 必须在设备类型的号段内。工具会在对应 DB 内补齐声明和 BEGIN 初值，并清空 B:D 带删除线点位的注释。</p><p className="text-xs text-gray-400">支持 EMO、EQ/SEI、UVIR、PT/HT/TT、VG/PSG、LAU、FAN/EEF、MJ/ACS、PA/PAS/GB 和 GE。GE 兼容 GC/GR/BSGS/BSGR/VDB/VMB/VDP/VMP Sheet。风机、门禁、广播共享 DB214–219，确认扩展前请核对目标 CPU 的完整块清单。</p></div></div>
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileText size={16} className="text-orange-400" />STL 源码</label><div className="inline-flex bg-gray-800 border border-gray-600 rounded p-0.5"><button onClick={() => { setMode('file'); setWorkingSource(null); setAnalysis(null); setResult(''); }} className={`px-3 py-1 text-xs rounded ${mode === 'file' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>文件</button><button onClick={() => { setMode('paste'); setWorkingSource(null); setAnalysis(null); setResult(''); }} className={`px-3 py-1 text-xs rounded ${mode === 'paste' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>粘贴</button></div><input ref={sourceRef} type="file" accept=".txt" onChange={() => { setWorkingSource(null); setResult(''); void analyze(); }} className={`${mode === 'file' ? 'block' : 'hidden'} w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white`} /><textarea ref={pasteRef} onChange={() => { setWorkingSource(null); setAnalysis(null); setResult(''); }} onBlur={() => void analyze()} className={`${mode === 'paste' ? 'block' : 'hidden'} w-full h-56 resize-y bg-gray-900 border border-gray-600 rounded p-3 text-xs text-gray-200 font-mono`} /></div>
-      <div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileSpreadsheet size={16} className="text-orange-400" />STEP7 通讯点表</label><input ref={tableRef} type="file" accept=".xlsx,.xls" className="block w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white" /></div>
+      <div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileText size={16} className="text-orange-400" />STL 源码</label><div className="inline-flex bg-gray-800 border border-gray-600 rounded p-0.5"><button onClick={() => { setMode('file'); resetSourceState(); }} className={`px-3 py-1 text-xs rounded ${mode === 'file' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>文件</button><button onClick={() => { setMode('paste'); resetSourceState(); }} className={`px-3 py-1 text-xs rounded ${mode === 'paste' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>粘贴</button></div>{mode === 'file' && <ImportFileButton inputRef={sourceRef} accept=".txt" buttonText="导入 STL 源码" onChange={() => { resetSourceState(); void analyze(); }} />}<textarea ref={pasteRef} onChange={resetSourceState} onBlur={() => void analyze()} className={`${mode === 'paste' ? 'block' : 'hidden'} w-full h-56 resize-y bg-gray-900 border border-gray-600 rounded p-3 text-xs text-gray-200 font-mono`} /></div>
+      <div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileSpreadsheet size={16} className="text-orange-400" />STEP7 通讯点表</label><ImportFileButton inputRef={tableRef} accept=".xlsx,.xls" buttonText="导入通讯点表" /></div>
     </div>
-    {analysis && <div className="border border-gray-700 bg-gray-800/50 rounded px-3 py-2 space-y-2 text-xs"><div className="flex flex-wrap items-center gap-3"><span className="font-medium text-gray-200">设备类型：{analysis.deviceType}</span>{analysis.aliases.length > 1 && <span className="text-gray-500">兼容 {analysis.aliases.join('/')}</span>}<span className="text-gray-400">当前 {analysis.blocks.length} DB，单 DB 最多 1 SPARE + {analysis.structuresPerDb} UDT</span><span className="ml-auto text-gray-400">新增</span><input type="number" min={1} step={1} value={addCount} onChange={(e) => setAddCount(Number(e.target.value))} className="w-16 bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white" /><span className="text-gray-400">DB</span><button onClick={() => void requestExtension()} className="px-3 py-1 bg-orange-500 rounded text-white">扩展</button></div>{extensionStartDb !== null && <div className="border border-yellow-500/50 bg-yellow-900/20 rounded p-2 text-yellow-200 space-y-2"><p>安全确认：请确认以下 DB 编号在 STEP7 中均未被占用，否则可能覆盖现有程序 DB 且无法复原。</p><label className="flex flex-wrap items-center gap-2">安全起始 DB<input type="number" min={1} step={1} value={extensionStartDb} onChange={(e) => setExtensionStartDb(Number(e.target.value))} className="w-20 bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white" /><span>将新增：{Number.isInteger(addCount) && addCount > 0 ? Array.from({ length: addCount }, (_, index) => (extensionStartDb || 0) + index).join('、') : '请先填写有效的新增数量'}</span></label><div className="flex gap-2"><button onClick={() => void extend()} className="px-3 py-1 bg-orange-500 rounded text-white">确认扩展</button><button onClick={() => setExtensionStartDb(null)} className="px-3 py-1 bg-gray-700 rounded text-white">取消</button></div></div>}</div>}
+    {analysis && <div className="border border-gray-700 bg-gray-800/50 rounded px-3 py-2 space-y-2 text-xs">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="font-medium text-gray-200">设备类型：{analysis.deviceType}</span>
+        <span className="text-gray-400">当前 {analysis.blocks.length} DB，单 DB 1 SPARE + {analysis.structuresPerDb} UDT</span>
+        <label className="ml-auto flex items-center gap-2 text-gray-400">新增 <input type="number" min={1} step={1} value={addCount} onChange={(e) => { setAddCount(Number(e.target.value)); setPendingExtension(null); }} className="w-16 bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white" /> DB</label>
+        <button onClick={() => void requestExtension()} className="px-3 py-1 bg-orange-500 rounded text-white">扩展</button>
+      </div>
+      {extensionStartDb !== null && <div className="border border-yellow-500/50 bg-yellow-900/20 rounded p-2 text-yellow-200 space-y-2">
+        <p>请在目标 STEP7 CPU 的完整块清单中核对所选 DB 编号。</p>
+        <label className="flex flex-wrap items-center gap-2">安全起始 DB <input type="number" min={1} step={1} value={extensionStartDb} onChange={(e) => setExtensionStartDb(Number(e.target.value))} className="w-20 bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white" /><span>拟新增 {describeStep7DbExtension(extensionStartDb, addCount)}</span></label>
+        <div className="flex gap-2"><button onClick={() => void extend()} className="px-3 py-1 bg-orange-500 rounded text-white">确认扩展</button><button onClick={() => setExtensionStartDb(null)} className="px-3 py-1 bg-gray-700 rounded text-white">取消</button></div>
+      </div>}
+    </div>}
     <div className="flex gap-3"><button onClick={clear} title="清除已导入的源码、表格和结果" className="flex items-center gap-2 px-3 py-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"><Trash2 size={16} />清除</button><button onClick={() => void process()} className="flex items-center gap-2 px-4 py-2 bg-orange-500 rounded text-sm font-medium text-white"><Play size={16} />写入注释</button>{result && <><button onClick={() => void copy()} className="flex items-center gap-2 px-4 py-2 bg-gray-700 border border-gray-600 rounded text-sm text-white">{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? '已复制' : '复制'}</button><button onClick={download} className="flex items-center gap-2 px-4 py-2 bg-orange-500 rounded text-sm text-white"><Download size={16} />下载 TXT</button></>}</div>
     {error && <div className="flex gap-2 p-3 bg-red-900/30 border border-red-500/40 rounded text-red-300 text-sm"><AlertCircle size={16} />{error}</div>}{logs.length > 0 && <div className="bg-gray-800 border border-gray-700 rounded p-3 text-xs text-gray-300 space-y-1">{logs.map((log, i) => <div key={i}>{log}</div>)}</div>}{result && <pre className="bg-gray-800 border border-gray-700 rounded p-3 text-xs text-gray-300 font-mono max-h-96 overflow-auto whitespace-pre-wrap">{result.slice(0, 2000)}{result.length > 2000 ? '\n...' : ''}</pre>}
   </div>;

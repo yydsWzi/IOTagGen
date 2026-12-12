@@ -27,6 +27,7 @@ import {
   validateIOWorkbookTemplate,
 } from '../template/WorkbookTemplateContract';
 import { getExcelCellString, hasExcelCellStrikethrough, isExcelCellNonEmpty } from './ExcelCellUtils';
+import { parseIODetails } from './IODetailParser';
 
 // ─── 类型导出 ───────────────────────────────────────────────
 
@@ -386,6 +387,9 @@ export function parseOccupiedRowsFromSheet(
   if (templateErrors.length > 0) {
     throw new Error(`旧 IO 表格式与预定义格式不一致：\n${templateErrors.join('\n')}`);
   }
+  // IO新增也必须拒绝同一 Equipment ID 被写入多个设备类型的旧表。
+  // SharedIOContext 通常已经完成该检查，这里保留入口级校验以覆盖直接调用场景。
+  parseIODetails(workbook);
 
   const occupiedMap: OccupiedRowMap = {};
   const existingData: ExistingSheetData = {};
@@ -679,7 +683,7 @@ export function parseOccupiedRowsFromSheet(
  * 查找 header 行（前 20 行内搜索 "IO Type" 或 "TYPE" 列标识）
  * 然后读取 header 下方的数据行
  */
-function extractIORows(sheet: XLSX.WorkSheet, sheetName: string): { rows: IORowData[]; errors: string[] } {
+export function extractIORows(sheet: XLSX.WorkSheet, sheetName: string): { rows: IORowData[]; errors: string[] } {
   const rows: IORowData[] = [];
   const errors: string[] = [];
   const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');

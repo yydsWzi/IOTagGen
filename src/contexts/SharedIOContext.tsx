@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx-js-style';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../components/BusyInteractionGuard';
 import { parseIODetails } from '../export/tools/IODetailParser';
 import { restoreImportedStrikethrough } from '../export/tools/ExcelCellUtils';
+import { defaultReserveSettings, type ReserveSettings } from '../export/tools/IOReserve';
 
 interface SharedIOSource extends ReturnType<typeof parseIODetails> {
   file: File;
@@ -16,12 +17,15 @@ interface SharedIOValue {
   error: string;
   importIO: (file: File) => Promise<void>;
   clearIO: () => void;
+  reserveSettings: ReserveSettings;
+  setReserveSettings: (settings: ReserveSettings) => void;
 }
 
 const SharedIOContext = createContext<SharedIOValue | null>(null);
 
 export function SharedIOProvider({ children }: { children: ReactNode }) {
   const [source, setSource] = useState<SharedIOSource | null>(null);
+  const [reserveSettings, setReserveSettings] = useState(defaultReserveSettings);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const reading = useRef(false);
@@ -51,7 +55,7 @@ export function SharedIOProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <SharedIOContext.Provider value={{ source, busy, error, importIO, clearIO }}>
+    <SharedIOContext.Provider value={{ source, busy, error, importIO, clearIO, reserveSettings, setReserveSettings }}>
       <BusyInteractionGuard active={busy} />
       {children}
     </SharedIOContext.Provider>

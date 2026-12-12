@@ -5,9 +5,9 @@
  * 支持类 Excel 的复制粘贴批量编辑，以及逐行删除。
  */
 
-import React, { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
-import { X, Trash2, Table2, GripVertical } from 'lucide-react';
-import { HotTable } from '@handsontable/react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useId } from 'react';
+import { X, Trash2, Table2, GripVertical, Maximize2, Minimize2 } from 'lucide-react';
+import { HotTable, type HotTableClass } from '@handsontable/react';
 import { registerAllModules } from 'handsontable/registry';
 import { CustomDevicePoint } from '../types';
 import 'handsontable/styles/handsontable.min.css';
@@ -59,8 +59,14 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
   const [dragged, setDragged] = useState<PointEntry | null>(null);
   const [pointEntries, setPointEntries] = useState<PointEntry[]>([]);
   const [isExcelMode, setIsExcelMode] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const [excelData, setExcelData] = useState<(string | null)[][]>([]);
-  const hotTableRef = useRef<any>(null);
+  const hotTableRef = useRef<HotTableClass>(null);
+  const expanded = isExcelMode && maximized;
+
+  useLayoutEffect(() => {
+    hotTableRef.current?.hotInstance?.refreshDimensions();
+  }, [expanded]);
 
   // 当弹窗打开或点位数量变化时，初始化内部条目列表
   useEffect(() => {
@@ -282,18 +288,23 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
   ].filter(g => g.entries.length > 0);
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center px-4 z-50">
+    <div className={`fixed inset-0 z-50 flex items-center justify-center bg-black/50 ${expanded ? 'p-2' : 'px-4'}`}>
       <div role="dialog" aria-modal="true" aria-labelledby={titleId}
         onKeyDown={event => {
           if (event.key === 'Escape') onCancel();
         }}
-        className="bg-gray-800 rounded-lg p-5 w-full max-w-[620px] max-h-[90vh] overflow-y-auto">
+        className={`w-full overflow-y-auto rounded-lg bg-gray-800 p-5 ${expanded
+          ? 'flex h-full min-h-0 flex-col'
+          : 'max-h-[90vh] max-w-[620px]'}`}>
         {/* 标题栏 */}
-        <div className="flex justify-between items-center mb-4">
+        <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-2">
           <h2 id={titleId} className="text-lg font-semibold text-white">自定义点位配置</h2>
           <div className="flex items-center gap-2">
             {totalPoints > 0 && <button
-              onClick={() => setIsExcelMode(prev => !prev)}
+              onClick={() => {
+                setMaximized(false);
+                setIsExcelMode(prev => !prev);
+              }}
               className={`flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium transition-colors ${
                 isExcelMode
                   ? 'bg-orange-500 text-white hover:bg-orange-600'
@@ -304,6 +315,12 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
               <Table2 className="w-3.5 h-3.5" />
               {isExcelMode ? '退出 Excel 模式' : 'Excel 模式'}
             </button>}
+            {isExcelMode && <button type="button" aria-pressed={expanded}
+              onClick={() => setMaximized(value => !value)}
+              className="flex items-center gap-1 rounded bg-gray-700 px-2.5 py-1.5 text-xs font-medium text-gray-300 hover:bg-gray-600">
+              {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              {expanded ? '还原' : '最大化'}
+            </button>}
             <button type="button" autoFocus aria-label="关闭" onClick={onCancel} className="text-gray-400 hover:text-white">
               <X className="w-5 h-5" />
             </button>
@@ -311,7 +328,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
         </div>
 
         {/* 点位总数统计 */}
-        <div className="flex items-center gap-3 mb-3 px-3 py-2 bg-gray-700 rounded">
+        <div className="mb-3 flex shrink-0 flex-wrap items-center gap-3 rounded bg-gray-700 px-3 py-2">
           <span className="text-xs text-gray-400">共</span>
           <span className="text-sm font-semibold text-white">{totalPoints}</span>
           <span className="text-xs text-gray-400">个点位：</span>
@@ -354,7 +371,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
         )}
 
         {/* 提示信息 */}
-        {totalPoints > 0 && <div className="mb-3 px-3 py-1.5 bg-gray-700 rounded text-xs text-gray-400">
+        {totalPoints > 0 && <div className="mb-3 shrink-0 rounded bg-gray-700 px-3 py-1.5 text-xs text-gray-400">
           {isExcelMode ? (
             <p>Excel 模式：可直接从 Excel 复制五列数据（序号、类型、点位名称、点位注释、NC）后粘贴到下方表格，点击「应用」写入。</p>
           ) : (
@@ -369,7 +386,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
         {totalPoints === 0 ? (
           <p className="text-sm text-gray-400">当前设备没有配置点位，请先选择要新增的点位类型。</p>
         ) : isExcelMode ? (
-          <div className="mb-3">
+          <div className={expanded ? 'min-h-32 flex-1 overflow-hidden' : 'mb-3'}>
             <HotTable
               ref={hotTableRef}
               data={excelData}
@@ -382,7 +399,8 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
                 { data: 4, type: 'text', className: 'htCenter htMiddle' },
               ]}
               rowHeaders={false}
-              height="auto"
+              width="100%"
+              height={expanded ? '100%' : 'auto'}
               minRows={pointEntries.length || 1}
               maxRows={pointEntries.length || 1}
               maxCols={5}
@@ -550,7 +568,7 @@ const CustomDevicePointsModal: React.FC<CustomDevicePointsModalProps> = ({
         )}
 
         {/* 操作按钮 */}
-        <div className="flex gap-2 justify-end mt-4">
+        <div className="mt-4 flex shrink-0 justify-end gap-2">
           <button
             onClick={onCancel}
             className="px-4 py-2 bg-gray-600 text-gray-300 rounded hover:bg-gray-500"

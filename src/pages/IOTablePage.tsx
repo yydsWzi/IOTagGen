@@ -6,17 +6,20 @@ import { generateWorkbooksWithDeviceData, exportWorkbook, DeviceInfoImporter as 
 import type { ImportedDevice } from '../export';
 import { useState, useRef, useEffect } from 'react';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../components/BusyInteractionGuard';
+import { IOReserveSettings, useIOReserveCheck } from '../components/IOReserveSettings';
 
 export const IOTablePage = () => {
   const { configs, deviceTypes, projectInfo } = useConfigStore();
   const [importedDevices, setImportedDevices] = useState<ImportedDevice[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const reserve = useIOReserveCheck();
 
   const handleDevicesImported = (devices: ImportedDevice[]) => {
     setImportedDevices(devices);
   };
 
   const handleGenerateIOTable = async () => {
+    if (isGenerating) return;
     if (!configs.some((config) =>
       config.cabinets.some((cabinet) => !cabinet.isCPUOnly && cabinet.stations.length > 0)
     )) {
@@ -25,9 +28,10 @@ export const IOTablePage = () => {
     }
 
     setIsGenerating(true);
-    await waitForBusyGuardPaint();
+    reserve.clear();
 
     try {
+      await waitForBusyGuardPaint();
       let workbook;
 
       if (importedDevices.length > 0) {
@@ -39,7 +43,6 @@ export const IOTablePage = () => {
             `${e.cabinetName}: ${e.errors.map(err => `${err.type} 超出 ${err.exceeded} 点`).join(', ')}`
           ).join('\n');
           alert(`点位容量不足，请先配置模块：\n${errorMessages}`);
-          setIsGenerating(false);
           return;
         }
 
@@ -48,6 +51,7 @@ export const IOTablePage = () => {
       } else {
         workbook = generateWorkbooksWithDeviceData(configs, [], deviceTypes);
       }
+      if (!await reserve.check(workbook, configs)) return;
 
       const now = new Date();
       const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
@@ -143,7 +147,9 @@ export const IOTablePage = () => {
                 </ul>
               </div>
 
-              <div className="mt-6">
+              <div className="mt-6 space-y-2">
+                <IOReserveSettings configs={configs} />
+                {reserve.notice}
                 <button
                   onClick={handleGenerateIOTable}
                   disabled={!hasValidConfig || isGenerating}

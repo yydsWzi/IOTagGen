@@ -11,10 +11,12 @@ import { BusyInteractionGuard, waitForBusyGuardPaint } from '../components/BusyI
 import { useSessionPanelActive } from '../components/SessionPanel';
 import { useSharedIO } from '../contexts/SharedIOContext';
 import { IODetailImporter } from '../components/IODetailImporter';
+import { IOReserveSettings, useIOReserveCheck } from '../components/IOReserveSettings';
 
 export const ConfigFromIOPage = () => {
   const { config, configs, deviceTypes, projectInfo, loadConfigs, setProjectInfoName } = useConfigStore();
   const [isGenerating, setIsGenerating] = useState(false);
+  const reserve = useIOReserveCheck();
   const [validationExpanded, setValidationExpanded] = useState(true);
   const [previewExpanded, setPreviewExpanded] = useState(true);
   const { source } = useSharedIO();
@@ -129,7 +131,8 @@ export const ConfigFromIOPage = () => {
     }
   };
 
-  const handleExportIO = () => {
+  const handleExportIO = async () => {
+    if (isParsing || isGenerating) return;
     if (!sourceParsed || !pointUsage) {
       alert('请先导入旧IO表');
       return;
@@ -139,7 +142,10 @@ export const ConfigFromIOPage = () => {
       return;
     }
 
+    setIsGenerating(true);
+    reserve.clear();
     try {
+      await waitForBusyGuardPaint();
       const workbook = generatorRef.current.generateWorkbook(
         configs,
         importedDevices,
@@ -148,11 +154,14 @@ export const ConfigFromIOPage = () => {
         existingData || {}
       );
 
+      if (!await reserve.check(workbook, configs)) return;
       generatorRef.current.exportWorkbook(workbook, projectInfo?.projectName || 'PLC');
     } catch (error) {
       console.error('导出IO表失败:', error);
       const message = error instanceof Error ? error.message : '未知错误';
       alert(`导出IO表失败：\n${message}`);
+    } finally {
+      setIsGenerating(false);
     }
   };
 
@@ -351,6 +360,8 @@ export const ConfigFromIOPage = () => {
               )}
 
               <div className="pt-2 space-y-2">
+                <IOReserveSettings configs={configs} />
+                {reserve.notice}
                 {!moduleGenerated ? (
                   <button
                     onClick={handleGenerateModuleConfig}
@@ -363,6 +374,7 @@ export const ConfigFromIOPage = () => {
                 ) : (
                   <button
                     onClick={handleExportIO}
+                    disabled={isGenerating}
                     className="w-full flex items-center justify-center gap-2 py-3 bg-green-500 hover:bg-green-600 text-white rounded-lg font-bold transition-colors"
                   >
                     <Download className="w-5 h-5" />

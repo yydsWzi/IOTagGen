@@ -12,7 +12,7 @@ export function IODetailImporter({ title = 'IO详情表导入', children }: {
   return (
     <section className="space-y-3 rounded-lg bg-gray-800 p-4 text-sm">
       <h3 className="text-lg font-bold text-white">{title}</h3>
-      <p className="text-gray-400">与 IO新增、信号拉线表、PLC点位对照表和 HMI点表共享本次导入。</p>
+      <p className="text-gray-400">与 IO新增、信号拉线表和 STEP7通讯点表共享本次导入。</p>
       <input ref={fileInput} type="file" accept=".xlsx,.xls" className="hidden" onChange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';

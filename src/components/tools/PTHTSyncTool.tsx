@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { STEP7_BLOCKS, renumberStep7Call, renumberStep7Function, mappedStep7DbNumber, inStep7Range } from './Step7BlockNumbers';
 import * as XLSX from 'xlsx-js-style';
 import {
   AlertCircle,
@@ -53,6 +54,7 @@ interface NetworkBlock {
   end: number;
   id: string;
   dbNumber: number | null;
+  callNumber?: number;
   body: string;
 }
 
@@ -124,37 +126,51 @@ export function readPTHTCommunicationWorkbook(
     }
     const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
     let sheetDb: number | null = null;
+    const sheetItems: PTHTCommunicationItem[] = [];
     for (let row = 2; row <= range.e.r; row++) {
       const cell = (column: number) => sheet[XLSX.utils.encode_cell({ r: row, c: column })];
       const rawId = getExcelCellString(cell(2));
-      if (!rawId || /^SPARE(?:_|$)/i.test(rawId)) continue;
+      const tagCell = cell(1);
+      const tag = getExcelCellString(tagCell);
+      const cancelled = !tag || hasExcelCellStrikethrough(tagCell);
+      if (!rawId || /^SPARE(?:_|$)/i.test(rawId)) {
+        if (!rawId && !cancelled) throw new Error(`${sheetName}!C${row + 1} 缺少 PLC-Tagname（PT/HT/TT 编号）`);
+        continue;
+      }
       if (!STRUCTURE_PATTERN.test(rawId) || kindFromName(rawId) !== kind) {
+        if (cancelled) continue;
         throw new Error(`${sheetName} 第 ${row + 1} 行 PLC-Tagname 与 ${kind === 'pt' ? 'PT' : 'HT/TT'} 类型不符：${rawId}`);
       }
       const id = rawId.toUpperCase();
       if (items.has(id)) throw new Error(`通讯点表 PLC-Tagname 重复：${id}`);
-      const dbText = getExcelCellString(cell(3));
-      const dbMatch = dbText.match(/^DB\s*(\d+)\s*-\s*(\d+)$/i);
-      if (!dbMatch) {
-        throw new Error(`${sheetName} 第 ${row + 1} 行 D 列必须为 DB号-结构体起始字节，例如 DB30-54，实际为 ${dbText || '空'}`);
+      let dbNumber = 0;
+      let baseByte = 0;
+      if (!cancelled) {
+        const dbText = getExcelCellString(cell(3));
+        const dbMatch = dbText.match(/^DB\s*(\d+)\s*-\s*(\d+)$/i);
+        if (!dbMatch) {
+          throw new Error(`${sheetName}!D${row + 1} 必须为 DB号-结构体起始字节，例如 DB30-54，实际为 ${dbText || '空'}`);
+        }
+        dbNumber = mappedStep7DbNumber('PT', Number(dbMatch[1]));
+        baseByte = Number(dbMatch[2]);
+        if (sheetDb !== null && sheetDb !== dbNumber) {
+          throw new Error(`${sheetName} 同时包含 DB${sheetDb} 和 DB${dbNumber}，每个通讯 Sheet 只能对应一个 DB`);
+        }
+        sheetDb = dbNumber;
       }
-      const dbNumber = Number(dbMatch[1]);
-      if (sheetDb !== null && sheetDb !== dbNumber) {
-        throw new Error(`${sheetName} 同时包含 DB${sheetDb} 和 DB${dbNumber}，每个通讯 Sheet 只能对应一个 DB`);
-      }
-      sheetDb = dbNumber;
-      const tagCell = cell(1);
-      const tag = getExcelCellString(tagCell);
-      items.set(id, {
+      const item = {
         id,
         tag,
         dbNumber,
-        baseByte: Number(dbMatch[2]),
-        cancelled: !tag || hasExcelCellStrikethrough(tagCell),
+        baseByte,
+        cancelled,
         sheetName,
-      });
+      };
+      items.set(id, item);
+      sheetItems.push(item);
     }
-    if (sheetDb === null) throw new Error(`${sheetName} 中未找到有效的 ${kind === 'pt' ? 'PT' : 'HT/TT'} 结构体编号`);
+    if (sheetItems.length === 0) throw new Error(`${sheetName} 中未找到有效的 ${kind === 'pt' ? 'PT' : 'HT/TT'} 结构体编号`);
+    if (sheetDb === null) continue;
     const previousSheet = sheetsByDb.get(sheetDb);
     if (previousSheet) throw new Error(`通讯点表 ${previousSheet} 和 ${sheetName} 同时对应 DB${sheetDb}`);
     sheetsByDb.set(sheetDb, sheetName);
@@ -255,13 +271,26 @@ function parseFunctions(lines: string[], newline: string): FunctionBlock[] {
       while (networkEnd < end && !/^\s*NETWORK\s*$/i.test(lines[networkEnd])) networkEnd++;
       const body = lines.slice(networkStart, networkEnd).join(newline);
       const structure = body.match(/PT\s*:=\s*DB\s*(\d+)\.((?:PT|HT|TT)\d+)/i);
+      if (/\bPT\s*:=/i.test(body) && !structure) {
+        throw new Error(`FC${match[1]} 中 PT 参数必须引用 DB号.PT/HT/TT编号`);
+      }
       const id = structure?.[2]?.toUpperCase() || '';
       if (id && !STRUCTURE_PATTERN.test(id)) throw new Error(`FC${match[1]} 中 PT 结构体编号格式错误：${id}`);
+      let callNumber: number | undefined;
+      if (id) {
+        const calls = [...body.matchAll(/CALL\s+FC\s+(\d+)\s*\(/gi)];
+        const acceptedCalls: readonly number[] = [STEP7_BLOCKS.pt.inner, STEP7_BLOCKS.pt.legacyInner];
+        if (calls.length !== 1 || !acceptedCalls.includes(Number(calls[0]?.[1]))) {
+          throw new Error(`${id} 网络必须且只能调用 FC${STEP7_BLOCKS.pt.inner}（兼容旧 FC${STEP7_BLOCKS.pt.legacyInner}）`);
+        }
+        callNumber = Number(calls[0][1]);
+      }
       networks.push({
         start: networkStart,
         end: networkEnd,
         id,
-        dbNumber: structure ? Number(structure[1]) : null,
+        dbNumber: structure ? mappedStep7DbNumber('PT', Number(structure[1])) : null,
+        callNumber,
         body,
       });
       networkStart = networkEnd - 1;
@@ -291,9 +320,13 @@ export function analyzePTHTSource(source: string): SourceAnalysis {
   if (!targetFunctions.length) throw new Error('STL 源文件中未找到 PT := DBx.PTxxx/HTxxx/TTxxx 网络模板');
   const kinds = new Set<PTHTKind>();
   const dbOwners = new Map<number, number>();
+  if (targetFunctions.some((block) => block.number === STEP7_BLOCKS.pt.legacyOuter)
+      && functions.some((block) => block.number === STEP7_BLOCKS.pt.first)) {
+    throw new Error('旧 PT/HT FC160 迁移目标 FC171 已在源码中占用');
+  }
   for (const block of targetFunctions) {
-    if (block.number < 160 || block.number === 161) {
-      throw new Error(`目标外层 FC${block.number} 无效：PT/HT 外层 FC 从 FC160 开始且必须跳过内部 FC161`);
+    if (block.number !== STEP7_BLOCKS.pt.legacyOuter && (block.number < STEP7_BLOCKS.pt.first || block.number > STEP7_BLOCKS.pt.last)) {
+      throw new Error(`目标外层 FC${block.number} 无效：PT/HT 外层 FC 使用 FC171–179，兼容旧 FC160`);
     }
     const targetNetworks = block.networks.filter((network) => network.id);
     if (targetNetworks.length > MAX_NETWORKS_PER_FC) {
@@ -302,12 +335,19 @@ export function analyzePTHTSource(source: string): SourceAnalysis {
     const dbNumbers = new Set(targetNetworks.map((network) => network.dbNumber!));
     if (dbNumbers.size !== 1) throw new Error(`FC${block.number} 同时引用多个结构体 DB，每个外层 FC 只能对应一个通讯 Sheet/DB`);
     const dbNumber = [...dbNumbers][0];
+    if (!inStep7Range(dbNumber, [STEP7_BLOCKS.pt.first, STEP7_BLOCKS.pt.last])) {
+      throw new Error(`FC${block.number} 引用 DB${dbNumber}，PT/HT 的结构体应使用 DB171–179`);
+    }
+    const normalizedOuter = block.number === STEP7_BLOCKS.pt.legacyOuter ? STEP7_BLOCKS.pt.first : block.number;
+    if (normalizedOuter !== dbNumber) {
+      throw new Error(`FC${block.number} 的 PT/HT 网络引用 DB${dbNumber}，编号映射要求外层 FC${normalizedOuter} 与结构体 DB 同号`);
+    }
     const owner = dbOwners.get(dbNumber);
     if (owner !== undefined) throw new Error(`FC${owner} 和 FC${block.number} 同时对应 DB${dbNumber}`);
     dbOwners.set(dbNumber, block.number);
     targetNetworks.forEach((network) => kinds.add(kindFromName(network.id)!));
   }
-  if (kinds.size !== 1) throw new Error('同一 STL 源文件不能混合 PT 与 HT/TT 网络');
+  if (kinds.size !== 1) throw new Error('一次生成只能处理 PT 或 HT/TT 其中一类，请将源码网络拆分后分别生成');
   return {
     kind: [...kinds][0],
     functions,
@@ -323,9 +363,12 @@ function replaceParameter(source: string, name: string, value: string): string {
 }
 
 function updateNetwork(source: string, item: PTHTCommunicationItem, ioItem: PTHTIoItem): string {
-  const call = source.match(/CALL\s+FC\s+(\d+)\s*\(/i);
-  if (!call || Number(call[1]) !== 161) throw new Error(`${item.id} 网络内部必须固定 CALL FC 161`);
-  let updated = source;
+  const calls = [...source.matchAll(/CALL\s+FC\s+(\d+)\s*\(/gi)];
+  const acceptedCalls: readonly number[] = [STEP7_BLOCKS.pt.inner, STEP7_BLOCKS.pt.legacyInner];
+  if (calls.length !== 1 || !acceptedCalls.includes(Number(calls[0]?.[1]))) {
+    throw new Error(`${item.id} 网络必须且只能调用 FC ${STEP7_BLOCKS.pt.inner}`);
+  }
+  let updated = renumberStep7Call(source, STEP7_BLOCKS.pt.inner, Number(calls[0][1]));
   if (!/^TITLE\s*=.*$/im.test(updated)) throw new Error(`${item.id} 网络缺少 TITLE`);
   updated = updated.replace(/^TITLE\s*=.*$/im, `TITLE =${item.id}  //${ioItem.description}`);
   updated = replaceParameter(updated, 'SIG_MODE', '0');
@@ -339,7 +382,9 @@ function updateNetwork(source: string, item: PTHTCommunicationItem, ioItem: PTHT
 }
 
 function renderFunction(block: FunctionBlock, networks: string[], newline: string): string {
-  return [...block.prefix, ...networks.flatMap((network) => network.split(newline)), ...block.tail].join(newline);
+  const text = [...block.prefix, ...networks.flatMap((network) => network.split(newline)), ...block.tail].join(newline);
+  return block.number === STEP7_BLOCKS.pt.legacyOuter && block.networks.some(network => network.id)
+    ? renumberStep7Function(text, STEP7_BLOCKS.pt.first) : text;
 }
 
 export function processPTHTSource(
@@ -357,9 +402,18 @@ export function processPTHTSource(
   for (const block of analysis.targetFunctions) {
     const targetNetworks = block.networks.filter((network) => network.id);
     const dbNumber = targetNetworks[0].dbNumber!;
-    const sheetName = communication.sheetsByDb.get(dbNumber);
-    if (!sheetName) throw new Error(`FC${block.number} 引用 DB${dbNumber}，但通讯点表没有对应的 ${analysis.kind === 'pt' ? 'PT' : 'HT/TT'} Sheet`);
     const items = [...communication.items.values()].filter((item) => item.dbNumber === dbNumber);
+    const sheetName = communication.sheetsByDb.get(dbNumber);
+    if (!sheetName) {
+      const sourceNetworksAreCancelled = targetNetworks.length > 0
+        && targetNetworks.every((network) => communication.items.get(network.id)?.cancelled);
+      if (sourceNetworksAreCancelled) {
+        targetByFunction.set(block.number, { dbNumber, items: [] });
+        for (const network of targetNetworks) sourceIds.add(network.id);
+        continue;
+      }
+      throw new Error(`FC${block.number} 引用 DB${dbNumber}，但通讯点表没有对应的 ${analysis.kind === 'pt' ? 'PT' : 'HT/TT'} Sheet`);
+    }
     const activeCount = items.filter((item) => !item.cancelled).length;
     if (activeCount > MAX_NETWORKS_PER_FC) {
       throw new Error(`${sheetName} 对应 DB${dbNumber} 有 ${activeCount} 个有效网络，超过单个 FC 200 个容量上限`);
@@ -421,14 +475,37 @@ export function processPTHTSource(
     cursor = block.end + 1;
   }
   output.push(...lines.slice(cursor));
+  const renderedText = output.join(newline);
+  const verifiedFunctions = parseFunctions(renderedText.split(/\r?\n/), newline);
+  const renderedByNumber = new Map(verifiedFunctions.map((block) => [block.number, block]));
+  for (const sourceBlock of analysis.targetFunctions) {
+    const expectedOuter = sourceBlock.number === STEP7_BLOCKS.pt.legacyOuter
+      ? STEP7_BLOCKS.pt.first : sourceBlock.number;
+    if (!renderedByNumber.has(expectedOuter)) {
+      throw new Error(`PT/HT 输出缺少外层 FC${expectedOuter}`);
+    }
+  }
+  for (const block of verifiedFunctions) {
+    for (const network of block.networks) {
+      if (!network.id) continue;
+      const item = communication.items.get(network.id);
+      if (!item || item.cancelled) throw new Error(`${network.id} 输出网络缺少有效通讯表配置`);
+      if (block.number !== item.dbNumber || network.dbNumber !== item.dbNumber) {
+        throw new Error(`${network.id} 输出外层 FC、结构体 DB 必须均为 DB/FC${item.dbNumber}`);
+      }
+      if (network.callNumber !== STEP7_BLOCKS.pt.inner) {
+        throw new Error(`${network.id} 输出内部调用必须为 FC${STEP7_BLOCKS.pt.inner}`);
+      }
+    }
+  }
   const sourceDbSet = new Set(analysis.dbNumbers);
   return {
-    text: output.join(newline),
+    text: renderedText,
     kind: analysis.kind,
     updated: updatedCount,
     added: addedCount,
     removed: removedCount,
-    functionNumbers: analysis.targetFunctions.map((block) => block.number),
+    functionNumbers: analysis.targetFunctions.map((block) => block.number === STEP7_BLOCKS.pt.legacyOuter ? STEP7_BLOCKS.pt.first : block.number),
     skippedSheets: communication.matchedSheets.filter((sheet) => {
       const db = [...communication.sheetsByDb.entries()].find(([, name]) => name === sheet)?.[0];
       return db === undefined || !sourceDbSet.has(db);
@@ -527,7 +604,7 @@ export const PTHTSyncTool: React.FC = () => {
     <div className="space-y-5">
       <div className="bg-gray-700/30 rounded-lg p-3 flex gap-2 text-sm text-gray-300">
         <Info size={18} className="text-orange-400 flex-shrink-0" />
-        <p>PT 与 HT/TT 必须分别生成。每个上传外层 FC 对应一个通讯 Sheet/结构体 DB，最多 200 个网络；外层 FC 编号按源码保留且跳过 FC161，网络内部固定 CALL FC 161。</p>
+        <p>单次生成只能处理 PT 或 HT/TT 一类。工具根据 STL 中的结构体类型选择对应通讯 Sheet；如项目同时有 PT 与 HT/TT，请分别使用对应的 STL 源码运行两次。HT 和 TT 是别名，一次 HT/TT 生成只能选用其中一种 Sheet。每个外层 FC 对应同号 DB，最多 200 个网络；旧 FC160/DB30 映射到 FC171/DB171，网络内部使用 FC170。</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

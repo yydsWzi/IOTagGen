@@ -190,8 +190,31 @@ export { IODetailSheet } from './sheets/IODetailSheet';
 export type { SheetConfig, GeneratedSheet, SheetGenerator } from './interfaces';
 
 export { DeviceInfoImporter } from './tools/DeviceInfoImporter';
+export {
+  areEquipmentTypesCompatible,
+  findEquipmentTypeConflicts,
+  formatEquipmentTypeConflict,
+  normalizeEquipmentIdForConsistency,
+  normalizeEquipmentTypeForConsistency,
+} from './tools/EquipmentTypeConsistency';
 export { ModuleConfigGenerator } from './tools/ModuleConfigGenerator';
 export type { ModuleGenerationPlan, CabinetModulePlan, ModuleTypePlan } from './tools/ModuleConfigGenerator';
+export {
+  generateStep7CommunicationTable,
+  getStep7CategoryLabel,
+  getStep7SupportedCategories,
+  getStep7TypeOptions,
+  loadBuiltInStep7CommunicationTemplates,
+  UnknownStep7DeviceTypeError,
+} from './tools/Step7CommunicationTable';
+export type {
+  Step7CommunicationCategory,
+  Step7CommunicationOptions,
+  Step7CommunicationResult,
+  Step7CommunicationTableType,
+  Step7CommunicationTemplates,
+  UnknownStep7TypeMapping,
+} from './tools/Step7CommunicationTable';
 
 export type {
   ImportedDevice,

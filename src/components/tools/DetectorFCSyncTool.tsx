@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { STEP7_BLOCKS, detStep7DbNumber, inStep7Range } from './Step7BlockNumbers';
 import * as XLSX from 'xlsx-js-style';
 import { AlertCircle, Check, Copy, Download, FileSpreadsheet, FileText, Info, Play, Trash2 } from 'lucide-react';
 import type { DeviceTypeConfig, PresetPointConfig } from '../../types';
@@ -15,7 +16,7 @@ export interface DetectorCommunicationItem { id: string; tag: string; dbNumber: 
 export interface DetectorIoItem { id: string; piw?: string; ai?: string; digital: Partial<Record<'ALM0_IN' | 'ALM1_IN' | 'ALM2_IN' | 'FLT_IN', string>>; description: string; warnings: string[]; }
 export interface TapeItem { tag: string; values: Partial<Record<'AI_IN' | 'ALM0_IN' | 'ALM1_IN' | 'ALM2_IN' | 'FLT_IN', string>>; }
 export interface IsolationItem { tag: string; values: Partial<Record<'A1_ISO' | 'A2_ISO' | 'A1_I_ISO' | 'A2_I_ISO', string>>; }
-interface ParsedNetwork { body: string; id: string; }
+interface ParsedNetwork { body: string; id: string; dbNumber: number | null; }
 interface ParsedFunction { number: number; start: number; end: number; prefix: string[]; networks: ParsedNetwork[]; tail: string[]; }
 export interface DetectorProcessOptions { internalFc: number; lauCount: number; geCount: number; normalPreset: string; oxygenPreset: string; slopeOxygen: boolean; tapeMode2: boolean; tape?: Map<string, TapeItem>; isolation?: Map<string, IsolationItem>; }
 export interface DetectorProcessResult { text: string; updated: number; added: number; removed: number; generatedFunctions: number[]; }
@@ -24,7 +25,7 @@ const INTERNAL_FCS = [
   { name: 'DET_SUB_10_10', fc: 101, lau: 10, ge: 10 }, { name: 'DET_SUB_8_3', fc: 102, lau: 8, ge: 3 },
   { name: 'DET_SUB_5_3', fc: 103, lau: 5, ge: 3 }, { name: 'DET_SUB_3_3', fc: 104, lau: 3, ge: 3 },
   { name: 'DET_SUB_3_5', fc: 106, lau: 3, ge: 5 }, { name: 'DET_SUB_3_8', fc: 107, lau: 3, ge: 8 },
-  { name: 'DET_SUB_3_2', fc: 108, lau: 3, ge: 2 }, { name: 'DET_SUB_5_5', fc: 112, lau: 5, ge: 5 },
+  { name: 'DET_SUB_3_2', fc: 108, lau: 3, ge: 2 }, { name: 'DET_SUB_5_5', fc: STEP7_BLOCKS.detFiveFive, lau: 5, ge: 5 },
 ] as const;
 export const DET_INTERNAL_FCS = INTERNAL_FCS;
 const DEFAULT_ISO = { A1_ISO: 'DB5.DBX   46.0', A2_ISO: 'DB5.DBX   46.1', A1_I_ISO: 'DB5.DBX   46.2', A2_I_ISO: 'DB5.DBX   46.3' };
@@ -48,13 +49,20 @@ export function readDetectorCommunicationWorkbook(workbook: XLSX.WorkBook): Map<
     const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
     for (let row = 2; row <= range.e.r; row++) {
       const id = getExcelCellString(cellAt(sheet, row, 4)).toUpperCase();
-      if (!id || !DET_ID.test(id)) continue;
+      if (!id) continue;
+      if (!DET_ID.test(id)) throw new Error(`${sheetName}!E${row + 1} 的 PLC-Tagname「${id}」格式错误，应为 DET编号、DET_O2_编号 或 DET_TAPE_编号`);
       const kind = classify(id);
       if (!kind) continue;
       if (result.has(id)) throw new Error(`通讯表 PLC-Tagname 重复：${id}`);
       const tagCell = cellAt(sheet, row, 1);
+      const tag = getExcelCellString(tagCell);
+      const cancelled = !tag || hasExcelCellStrikethrough(tagCell);
+      if (cancelled) {
+        result.set(id, { id, tag, dbNumber: 0, base: 0, kind, cancelled: true });
+        continue;
+      }
       const { db, base } = parseDbBase(getExcelCellString(cellAt(sheet, row, 5)));
-      result.set(id, { id, tag: getExcelCellString(tagCell), dbNumber: db, base, kind, cancelled: !getExcelCellString(tagCell) || hasExcelCellStrikethrough(tagCell) });
+      result.set(id, { id, tag, dbNumber: detStep7DbNumber(kind, db), base, kind, cancelled: false });
     }
   }
   if (!result.size) throw new Error('通讯点表中未找到 DET 结构体编号');
@@ -68,7 +76,7 @@ export function readDetectorCommunicationWorkbook(workbook: XLSX.WorkBook): Map<
   for (const kind of ['normal', 'oxygen', 'tape'] as const) {
     const step = kind === 'oxygen' ? 62 : 56;
     const byDb = new Map<number, number[]>();
-    for (const item of result.values()) if (item.kind === kind) byDb.set(item.dbNumber, [...(byDb.get(item.dbNumber) || []), item.base]);
+    for (const item of result.values()) if (!item.cancelled && item.kind === kind) byDb.set(item.dbNumber, [...(byDb.get(item.dbNumber) || []), item.base]);
     for (const [db, bases] of byDb) {
       const sorted = [...new Set(bases)].sort((a, b) => a - b);
       for (let index = 1; index < sorted.length; index++) if ((sorted[index] - sorted[index - 1]) % step !== 0) throw new Error('DB' + db + ' 的 ' + kind + ' 结构体起始字节步长异常：' + sorted[index - 1] + ' -> ' + sorted[index] + '，预期步长 ' + step);
@@ -156,11 +164,11 @@ export function readIsolationWorkbook(workbook: XLSX.WorkBook, communication: Ma
   for (let row = header + 1; row <= range.e.r; row++) { if (isTemplateInstructionRow(sheet, row)) continue; const tag = getExcelCellString(cellAt(sheet, row, 0)); if (!tag) continue; if (!tags.has(tag)) throw new Error(`区域隔离对照表无法匹配通讯表 B 列：${tag}`); if (result.has(tag)) throw new Error(`区域隔离对照表 A 列重复：${tag}`); const values: IsolationItem['values'] = {}; const cols: Array<keyof IsolationItem['values']> = ['A1_ISO', 'A2_ISO', 'A1_I_ISO', 'A2_I_ISO']; for (let col = 0; col < cols.length; col++) { const value = getExcelCellString(cellAt(sheet, row, col + 1)); if (value) values[cols[col]] = parseDbx(value); } result.set(tag, { tag, values }); } return result;
 }
 
-function parseFunctions(lines: string[]): ParsedFunction[] { const result: ParsedFunction[] = []; for (let i = 0; i < lines.length; i++) { const match = lines[i].match(/^\s*FUNCTION\s+FC\s+(\d+)\s*:/i); if (!match) continue; let end = i + 1; while (end < lines.length && !/^\s*END_FUNCTION\s*$/i.test(lines[end])) end++; if (end >= lines.length) throw new Error(`FC${match[1]} 缺少 END_FUNCTION`); const networkStarts: number[] = []; for (let row = i + 1; row < end; row++) if (/^\s*NETWORK\s*$/i.test(lines[row])) networkStarts.push(row); const networks: ParsedNetwork[] = []; for (let n = 0; n < networkStarts.length; n++) { const start = networkStarts[n]; const stop = networkStarts[n + 1] ?? end; const body = lines.slice(start, stop).join('\n'); const id = body.match(/DET\s*:=\s*DB\d+\.([A-Za-z0-9_]+)/i)?.[1]?.toUpperCase() || ''; networks.push({ body, id }); } const first = networkStarts[0] ?? end; result.push({ number: Number(match[1]), start: i, end, prefix: lines.slice(i, first), networks, tail: lines.slice(end, end + 1) }); i = end; } if (!result.length) throw new Error('STL 源码中未找到 FUNCTION FC ... END_FUNCTION'); return result; }
+function parseFunctions(lines: string[]): ParsedFunction[] { const result: ParsedFunction[] = []; for (let i = 0; i < lines.length; i++) { const match = lines[i].match(/^\s*FUNCTION\s+FC\s+(\d+)\s*:/i); if (!match) continue; let end = i + 1; while (end < lines.length && !/^\s*END_FUNCTION\s*$/i.test(lines[end])) end++; if (end >= lines.length) throw new Error(`FC${match[1]} 缺少 END_FUNCTION`); const networkStarts: number[] = []; for (let row = i + 1; row < end; row++) if (/^\s*NETWORK\s*$/i.test(lines[row])) networkStarts.push(row); const networks: ParsedNetwork[] = []; for (let n = 0; n < networkStarts.length; n++) { const start = networkStarts[n]; const stop = networkStarts[n + 1] ?? end; const body = lines.slice(start, stop).join('\n'); const reference = body.match(/DET\s*:=\s*DB(\d+)\.([A-Za-z0-9_]+)/i); if (!reference && /\bDET\s*:=/i.test(body)) throw new Error(`FC${match[1]} 第 ${n + 1} 个网络的 DET 参数必须引用 DB号.结构体名`); const id = reference?.[2]?.toUpperCase() || ''; networks.push({ body, id, dbNumber: reference ? Number(reference[1]) : null }); } const first = networkStarts[0] ?? end; result.push({ number: Number(match[1]), start: i, end, prefix: lines.slice(i, first), networks, tail: lines.slice(end, end + 1) }); i = end; } if (!result.length) throw new Error('STL 源码中未找到 FUNCTION FC ... END_FUNCTION'); return result; }
 function renderFunction(fn: ParsedFunction, newline: string): string[] { const lines = [...fn.prefix]; fn.networks.forEach((network) => lines.push(...network.body.split('\n'))); lines.push(...fn.tail); return lines.map((line) => line.replace(/^(\s*FUNCTION\s+FC\s+)\d+(\s*:)/i, `$1${fn.number}$2`)); }
 function replaceParam(block: string, name: string, value: string): string { const regex = new RegExp(`(^\\s*${name}\\s*:=\\s*)([^,\\r\\n;)]+)([,)])`, 'im'); if (!regex.test(block)) throw new Error(`网络缺少参数 ${name}`); return block.replace(regex, `$1${value}$3`); }
 function replaceLocal(block: string, bit: string, address: string): string { const regex = new RegExp(`(^\\s*A(?:N)?\\s+)DB\\d+\\.DBX\\s+\\d+\\.\\d+\\s*;([\\s\\S]*?^\\s*=\\s*L\\s+${bit.replace('.', '\\.')}\\s*;)`, 'im'); if (!regex.test(block)) throw new Error(`网络缺少写入 L ${bit} 的输入段`); return block.replace(regex, `$1${address};$2`); }
-function replaceInterfaceLines(block: string, name: 'LAU' | 'GE', count: number): string { const lines = block.split('\n'); const indexes = lines.map((line, index) => new RegExp(`^\\s*${name}\\d+\\s*:=`, 'i').test(line) ? index : -1).filter((index) => index >= 0); if (!indexes.length) throw new Error(`网络缺少 ${name} 接口`); const first = indexes[0]; const indent = lines[first].match(/^\s*/)?.[0] || '           '; lines.splice(indexes[0], indexes.length); const insertAt = lines.findIndex((line) => new RegExp(`^\\s*A1_ISO\\s*:=`, 'i').test(line)); if (insertAt < 0) throw new Error('网络缺少区域隔离参数'); const values = Array.from({ length: count }, (_, index) => `${indent}${name}${index + 1}                      := DB${name === 'LAU' ? '14' : '16'}.SPARE,`); lines.splice(insertAt, 0, ...values); return lines.join('\n'); }
+function replaceInterfaceLines(block: string, name: 'LAU' | 'GE', count: number): string { const lines = block.split('\n'); const indexes = lines.map((line, index) => new RegExp(`^\\s*${name}\\d+\\s*:=`, 'i').test(line) ? index : -1).filter((index) => index >= 0); if (!indexes.length) throw new Error(`网络缺少 ${name} 接口`); const first = indexes[0]; const indent = lines[first].match(/^\s*/)?.[0] || '           '; lines.splice(indexes[0], indexes.length); const insertAt = lines.findIndex((line) => new RegExp(`^\\s*A1_ISO\\s*:=`, 'i').test(line)); if (insertAt < 0) throw new Error('网络缺少区域隔离参数'); const spareDb = name === 'LAU' ? STEP7_BLOCKS.lau.db : STEP7_BLOCKS.geSpareDb; const values = Array.from({ length: count }, (_, index) => `${indent}${name}${index + 1}                      := DB${spareDb}.SPARE,`); lines.splice(insertAt, 0, ...values); return lines.join('\n'); }
 
 function updateDetectorNetwork(block: string, item: DetectorCommunicationItem, io: DetectorIoItem | undefined, options: DetectorProcessOptions): string {
   const kind = item.kind; const preset = kind === 'oxygen' ? options.oxygenPreset : options.normalPreset; const modeMap: Record<string, number> = { '单模拟量': 0, '二段干接': 5, '一二段干接': 6, '一二故障干接': 3 }; let sigMode = modeMap[preset]; if (sigMode === undefined) throw new Error(`不支持的 DET 预设：${preset}`);
@@ -174,18 +182,72 @@ function updateDetectorNetwork(block: string, item: DetectorCommunicationItem, i
   const fc = kind === 'oxygen' && options.slopeOxygen ? 109 : options.internalFc; updated = updated.replace(/(CALL\s+FC\s+)\d+(\s*\()/i, `$1${fc}$2`); updated = replaceParam(updated, 'ALM_MODE', kind === 'oxygen' ? '1' : '0'); updated = replaceParam(updated, 'SIG_MODE', String(sigMode)); if (sigMode === 1) { updated = replaceParam(updated, 'PIW_IN', '0'); } else if (kind !== 'tape') { updated = replaceParam(updated, 'PIW_IN', io?.piw || '0'); } else { updated = replaceParam(updated, 'PIW_IN', '0'); } if (kind !== 'tape' || sigMode !== 1) updated = replaceParam(updated, 'AI_IN', '0.000000e+00'); updated = replaceParam(updated, 'DET', `DB${item.dbNumber}.${item.id}`); updated = replaceParam(updated, 'SPN_LO', `DB${item.dbNumber}.DBD  ${item.base + 28}`); updated = replaceParam(updated, 'SPN_HI', `DB${item.dbNumber}.DBD  ${item.base + 32}`); updated = replaceInterfaceLines(updated, 'LAU', kind === 'oxygen' && options.slopeOxygen ? 5 : options.lauCount); updated = replaceInterfaceLines(updated, 'GE', kind === 'oxygen' && options.slopeOxygen ? 3 : options.geCount); return updated;
 }
 
-export function analyzeDetectorSource(source: string): { kinds: Set<DetectorKind>; functions: number[] } { const functions = parseFunctions(source.split(/\r?\n/)); const kinds = new Set<DetectorKind>(); for (const fn of functions) for (const network of fn.networks) { if (!network.id) continue; const kind = classify(network.id); if (!kind) throw new Error(`网络中的 DET 结构体编号无法识别：${network.id}`); kinds.add(kind); } if (!kinds.size) throw new Error('STL 源码中未找到 DET、DET_O2 或 DET_TAPE 网络'); if (kinds.has('tape') && (kinds.has('normal') || kinds.has('oxygen'))) throw new Error('DET_TAPE 必须与普通 DET/DET_O2 分开生成'); return { kinds, functions: functions.map((fn) => fn.number) }; }
+export function analyzeDetectorSource(source: string): { kinds: Set<DetectorKind>; functions: number[] } {
+  const functions = parseFunctions(source.split(/\r?\n/));
+  const kinds = new Set<DetectorKind>();
+  for (const fn of functions) for (const network of fn.networks) {
+    if (!network.id) continue;
+    const kind = classify(network.id);
+    if (!kind) throw new Error(`网络中的 DET 结构体编号无法识别：${network.id}`);
+    if (network.dbNumber === null) throw new Error(`FC${fn.number} 的 ${network.id} 网络缺少 DET 结构体 DB 引用`);
+    const mappedDb = detStep7DbNumber(kind, network.dbNumber);
+    if (mappedDb !== fn.number && !(kind === 'oxygen' && network.dbNumber === 89 && fn.number === 89)) {
+      throw new Error(`FC${fn.number} 中的 ${network.id} 引用 DB${network.dbNumber}，DET 处理规则要求外层 FC 与结构体 DB 同号。`);
+    }
+    if (kind !== 'tape' && !inStep7Range(mappedDb, STEP7_BLOCKS.det[kind])) {
+      const [first, last] = STEP7_BLOCKS.det[kind];
+      throw new Error(`${network.id} 位于 FC${fn.number}/DB${network.dbNumber}，设备类型允许的 DB/FC 号段为 ${first}–${last}。`);
+    }
+    kinds.add(kind);
+  }
+  if (!kinds.size) throw new Error('STL 源码中未找到 DET、DET_O2 或 DET_TAPE 网络');
+  if (kinds.has('tape') && (kinds.has('normal') || kinds.has('oxygen'))) throw new Error('DET_TAPE 必须与普通 DET/DET_O2 分开生成');
+  return { kinds, functions: functions.map((fn) => fn.number) };
+}
 
 export function processDetectorSource(source: string, communication: Map<string, DetectorCommunicationItem>, io: Map<string, DetectorIoItem>, options: DetectorProcessOptions): DetectorProcessResult {
+  if (!INTERNAL_FCS.some((item) => item.fc === options.internalFc)) throw new Error(`不支持的 DET 内部 FC${options.internalFc}`);
   const newline = source.includes('\r\n') ? '\r\n' : '\n'; const lines = source.split(/\r?\n/); const functions = parseFunctions(lines); const sourceKinds = analyzeDetectorSource(source).kinds; const active = [...communication.values()].filter((item) => !item.cancelled && sourceKinds.has(item.kind)); const activeById = new Map(active.map((item) => [item.id, item])); const template = functions.flatMap((fn) => fn.networks).find((network) => network.id && sourceKinds.has(classify(network.id)!)); if (!template) throw new Error('STL 源码中没有可用于扩展的 DET 模板网络');
+  const sourceFunctionsByNumber = new Map(functions.map((fn) => [fn.number, fn]));
+  if (sourceFunctionsByNumber.size !== functions.length) throw new Error('STL 源码包含重复的外层 FC 编号');
+  for (const item of active) {
+    const { dbNumber, kind, id } = item;
+    if (kind === 'tape') {
+      if (inStep7Range(dbNumber, [STEP7_BLOCKS.det.oxygen[0], STEP7_BLOCKS.det.normal[1]])) {
+        throw new Error(`${id} 的 DB/FC${dbNumber} 属于新版普通或氧气 DET 号段，请在通讯表 F 列填写已确认的 TAPE 编号`);
+      }
+    } else if (!inStep7Range(dbNumber, STEP7_BLOCKS.det[kind])) {
+      const [first, last] = STEP7_BLOCKS.det[kind];
+      throw new Error(`${id} 的通讯表 F 列为 DB${dbNumber}，对应 DB/FC 应使用 ${first}–${last}`);
+    }
+    const existing = sourceFunctionsByNumber.get(dbNumber);
+    if (existing && !existing.networks.some((network) => classify(network.id) === kind)) {
+      throw new Error(`${id} 的目标 FC${dbNumber} 已被其他块占用`);
+    }
+  }
   const existingIds = new Set<string>(); const destination = new Map<number, ParsedNetwork[]>(); let updated = 0; let removed = 0;
   const original = functions.map((fn) => ({ ...fn, networks: [] as ParsedNetwork[] }));
-  for (let index = 0; index < functions.length; index++) for (const network of functions[index].networks) { if (!network.id || !sourceKinds.has(classify(network.id)!)) { original[index].networks.push(network); continue; } if (existingIds.has(network.id)) throw new Error(`STL 源码网络重复：${network.id}`); existingIds.add(network.id); const item = activeById.get(network.id); if (!item) { removed++; continue; } const updatedNetwork = { id: item.id, body: updateDetectorNetwork(network.body, item, io.get(item.id), options) }; const list = destination.get(item.dbNumber) || []; list.push(updatedNetwork); destination.set(item.dbNumber, list); updated++; }
+  for (let index = 0; index < functions.length; index++) for (const network of functions[index].networks) { if (!network.id || !sourceKinds.has(classify(network.id)!)) { original[index].networks.push(network); continue; } if (existingIds.has(network.id)) throw new Error(`STL 源码网络重复：${network.id}`); existingIds.add(network.id); const item = activeById.get(network.id); if (!item) { removed++; continue; } const updatedNetwork = { id: item.id, dbNumber: item.dbNumber, body: updateDetectorNetwork(network.body, item, io.get(item.id), options) }; const list = destination.get(item.dbNumber) || []; list.push(updatedNetwork); destination.set(item.dbNumber, list); updated++; }
   const byNumber = new Map(original.map((fn) => [fn.number, fn])); const generatedFunctions: number[] = [];
   for (const [db, networks] of destination) { const fn = byNumber.get(db); if (fn) fn.networks.push(...networks); else { const clone: ParsedFunction = { number: db, start: -1, end: -1, prefix: template.body.split('\n').slice(0, 0), networks: [], tail: [] }; const templateFn = functions.find((candidate) => candidate.networks.includes(template)); if (!templateFn) throw new Error('无法定位 DET 模板外层 FC'); clone.prefix = templateFn.prefix; clone.tail = templateFn.tail; clone.networks = networks; byNumber.set(db, clone); generatedFunctions.push(db); } if (networks.length > 80) throw new Error(`FC${db} 网络数量 ${networks.length} 超过 80 个容量上限`); }
-  for (const item of active) if (!existingIds.has(item.id)) { const network = { id: item.id, body: updateDetectorNetwork(template.body, item, io.get(item.id), options) }; const list = destination.get(item.dbNumber) || []; list.push(network); destination.set(item.dbNumber, list); const fn = byNumber.get(item.dbNumber); if (fn) fn.networks.push(network); else { const templateFn = functions.find((candidate) => candidate.networks.includes(template))!; byNumber.set(item.dbNumber, { number: item.dbNumber, start: -1, end: -1, prefix: templateFn.prefix, networks: [network], tail: templateFn.tail }); generatedFunctions.push(item.dbNumber); } }
+  for (const item of active) if (!existingIds.has(item.id)) { const network = { id: item.id, dbNumber: item.dbNumber, body: updateDetectorNetwork(template.body, item, io.get(item.id), options) }; const list = destination.get(item.dbNumber) || []; list.push(network); destination.set(item.dbNumber, list); const fn = byNumber.get(item.dbNumber); if (fn) fn.networks.push(network); else { const templateFn = functions.find((candidate) => candidate.networks.includes(template))!; byNumber.set(item.dbNumber, { number: item.dbNumber, start: -1, end: -1, prefix: templateFn.prefix, networks: [network], tail: templateFn.tail }); generatedFunctions.push(item.dbNumber); } }
   for (const [db, networks] of destination) if (networks.length > 80) throw new Error(`FC${db} 网络数量 ${networks.length} 超过 80 个容量上限`);
-  const missing = [...byNumber.values()].filter((fn) => fn.start < 0).sort((a, b) => a.number - b.number); const output: string[] = []; let cursor = 0; for (let index = 0; index < functions.length; index++) { output.push(...lines.slice(cursor, functions[index].start), ...renderFunction(original[index], newline)); cursor = functions[index].end + 1; } output.push(...lines.slice(cursor)); for (const fn of missing) output.push('', ...renderFunction(fn, newline)); return { text: output.join(newline), updated, added: active.filter((item) => !existingIds.has(item.id)).length, removed, generatedFunctions };
+  const missing = [...byNumber.values()].filter((fn) => fn.start < 0).sort((a, b) => a.number - b.number);
+  const output: string[] = [];
+  let cursor = 0;
+  for (let index = 0; index < functions.length; index++) {
+    const block = functions[index];
+    const moved = block.networks.some((network) => {
+      const item = activeById.get(network.id);
+      return item && item.dbNumber !== block.number;
+    });
+    output.push(...lines.slice(cursor, block.start));
+    if (original[index].networks.length || !moved) output.push(...renderFunction(original[index], newline));
+    cursor = block.end + 1;
+  }
+  output.push(...lines.slice(cursor));
+  for (const fn of missing) output.push('', ...renderFunction(fn, newline));
+  return { text: output.join(newline), updated, added: active.filter((item) => !existingIds.has(item.id)).length, removed, generatedFunctions };
 }
 
 function defaultDetDevice(): DeviceTypeConfig { const device = PRESET_DEVICE_TYPES.find((item) => item.name === 'DET'); if (!device) throw new Error('系统缺少 DET 设备配置'); return device; }

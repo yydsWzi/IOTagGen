@@ -18,6 +18,7 @@ import type { OccupiedRowMap } from './IOSheetParser';
 import { isCommunicationModule } from '../../types';
 import { generateDevicePoints, GeneratedPoint, CustomDevicePoint, getCommentLabel } from './TagNameGenerator';
 import { applyDevicePreset, resolveDevicePresetRemark } from './DevicePresetRemark';
+import { areEquipmentTypesCompatible, normalizeEquipmentIdForConsistency } from './EquipmentTypeConsistency';
 
 export const normalizeDeviceTypeName = (name: string): string => {
   return name.trim().toLowerCase().replace(/\s+/g, '');
@@ -316,6 +317,7 @@ export class DeviceInfoImporter {
     const errors: ImportValidationError[] = [];
     const unknownDeviceTypes = new Set<string>();
     const unknownCabinets = new Set<string>();
+    const equipmentTypes = new Map<string, { type: string; rowNumber: number }>();
 
     if (data.length === 0) {
       return { success: false, devices, errors, unknownDeviceTypes: [], unknownCabinets: [], skippedNonIODevices, skippedHintRows };
@@ -353,6 +355,20 @@ export class DeviceInfoImporter {
       const device = this.parseRow(row, headerMap, rowNumber, errors, unknownDeviceTypes, unknownCabinets);
 
       if (device) {
+        const equipmentKey = normalizeEquipmentIdForConsistency(device.name);
+        const previousType = equipmentTypes.get(equipmentKey);
+        if (previousType && !areEquipmentTypesCompatible(previousType.type, device.deviceType)) {
+          errors.push({
+            type: 'mixed_equipment_type',
+            rowNumber,
+            deviceName: device.name,
+            deviceTypeName: device.deviceType,
+            existingDeviceTypeName: previousType.type,
+            existingRowNumber: previousType.rowNumber,
+          });
+        } else if (!previousType) {
+          equipmentTypes.set(equipmentKey, { type: device.deviceType, rowNumber });
+        }
         // 备注标记为"非IO"的设备：不参与点位分配与 IO 详情表生成，单独收集供提示
         if (isNonIODevice(device.remark)) {
           skippedNonIODevices.push(device);

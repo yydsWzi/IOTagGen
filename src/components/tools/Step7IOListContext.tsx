@@ -8,10 +8,12 @@ import {
 import { parseConfigFromSheet, parseConfigSheet } from '../../export/tools/IOSheetParser';
 import { restoreImportedStrikethrough } from '../../export/tools/ExcelCellUtils';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../BusyInteractionGuard';
+import { ImportFileButton } from './ImportFileButton';
 
 export interface Step7IOPLCOption {
   label: string;
   cabinetNames: string[];
+  plcType?: 'siemens' | 'ab';
 }
 
 export interface Step7IOListSelection {
@@ -45,6 +47,7 @@ export function getStep7IOPLCOptions(workbook: XLSX.WorkBook): Step7IOPLCOption[
     return {
       label: `PLC ${index + 1}${model ? `：${model}` : ''}（${cabinetNames.length} 个盘柜）`,
       cabinetNames,
+      plcType: plc.plcInfo.plcType,
     };
   });
   return options.length ? options : [{ label: '默认 PLC（未识别 Config）', cabinetNames: workbook.SheetNames }];
@@ -105,7 +108,7 @@ export const Step7IOListPicker: React.FC<Step7IOListPickerProps> = ({ inputRef, 
     <div className="space-y-2">
       <BusyInteractionGuard active={busy} />
       {!hideLabel && <label className="flex items-center gap-1.5 text-sm text-gray-300"><FileSpreadsheet size={16} className="text-orange-400" />IO-List Excel</label>}
-      <input ref={inputRef} disabled={disabled || busy} aria-label="IO-List Excel" onChange={(event) => void handleChange(event)} type="file" accept=".xlsx,.xls" className="block w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white disabled:opacity-50" />
+      <ImportFileButton inputRef={inputRef} disabled={disabled || busy} accept=".xlsx,.xls" buttonText="导入 IO-List" onChange={(event) => { void handleChange(event); }} />
       {busy && <p className="text-xs text-gray-400">正在识别 Config 和 PLC 盘柜…</p>}
       {selection.error && <p className="text-xs text-red-300 whitespace-pre-wrap">{selection.error}</p>}
       {!selection.error && selection.options.length === 1 && <p className="text-xs text-emerald-300">已自动选择：{selection.options[0].label}</p>}

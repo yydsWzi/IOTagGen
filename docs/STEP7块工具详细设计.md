@@ -24,6 +24,8 @@ DB IO 注释同步、DET/UDT 数据块注释，以及 FC DET、EMO、LAU、GE、
 
 离开 STEP7 子工具、返回分类入口或切换页面时，当前会话保留已导入文件、粘贴源码与工具结果。工程师小工具页顶部「重置」确认后会清理全部子工具的会话数据。
 
+STEP7 工具中的源码、通讯点表、IO-List 和辅助表格文件选择必须由独立导入按钮触发，输入行的空白区域不得触发文件选择。按钮悬停时显示手型光标。
+
 ### 2.1 多 PLC IO-List 选择
 
 所有引用 IO-List 的 STEP7 工具在导入后都读取 `Config` 与 `IO点位统计` 的 PLC/盘柜归属。单 PLC 文件自动选择；多 PLC 文件显示 PLC 下拉框，生成前必须选择。选择后只扫描该 PLC 归属的盘柜工作表，固定工作表 `表格说明`、`Config`、`IO点位统计` 不参与点位解析。盘柜匹配使用公共名称规范化规则，兼容 `-`/`_` 差异及工作表末尾 `_IO` 后缀；Config 无法识别时页面明确提示并退回全部非固定盘柜。通讯点表筛选与 IO-List PLC 选择相互独立；DET_TAPE 通讯分支不读取 IO-List，不需要 PLC 选择。
@@ -107,24 +109,29 @@ restoreImportedStrikethrough(workbook);
 | `DB3.DBX` | I 区数字输入镜像 | EMO、LAU TEST、DET 数字报警、VG | 高；多个 FC 工具共用 |
 | `DB4.DBX` | Q 区数字输出镜像 | LAU、GE | 高；多个 FC 工具共用 |
 | `DB5.DBX` | 公共默认量、隔离量和设备类型隔离 | LAU、DET、GE | 高；不同位地址含义不同 |
-| `DB14` | LAU 结构体及 LAU SPARE | LAU、EMO、DET | 高；结构体引用和 LAU 固定偏移算法同时依赖 |
-| `DB16.SPARE` | GE 接口的旧版空引用 | EMO、DET | 中；实际 GE 结构体 DB 由通讯表 D 列决定 |
+| `DB201` | LAU 结构体及 LAU SPARE | LAU、EMO、DET | 高；结构体引用和 LAU 固定偏移算法同时依赖 |
+| `DB16` | 历史 GMS/GDS 符号中的 VMB DB | EMO、DET 不再作为 GE 空引用 | 中；实际 GE 结构体 DB 由通讯表 D 列决定 |
+| `DB221.SPARE` | GE 接口空引用 | DET、EMO | 中；实际 GE 结构体 DB 由通讯表 D 列决定 |
 
 不得只对模板或单个组件做字符串替换。修改这些 DB 时必须按第 14 节检查所有调用方。
 
 ## 4. 编号与结构体来源总表
+
+各工具固定引用、动态分配范围和本地 GMS/GDS 符号表占用见 [STEP7 DB 与 FC 编号占用清单](./STEP7块编号占用清单.md)。
 
 | 工具 | 外层块编号 | 内部调用 | 主结构体 DB 来源 | 其他固定引用 |
 |---|---|---|---|---|
 | IO 注释同步 | 不处理 FC | 无 | 源码已有 DB | 无固定结构体 DB |
 | DET DB 注释 | 源码已有 DB；完整扩展由用户确认起始 DB | 无 | 通讯 F 列校验实际 DB | 每完整 DB 为 1 SPARE + 最多 80 DET |
 | UDT DB 注释 | 源码已有 DB；完整扩展由用户确认起始 DB | 无 | 通讯 D 列校验实际 DB | 每 DB 容量从源模板动态识别 |
-| 侦测器 FC | 当前以通讯 F 列中的 DB 号作为外层 FC 号 | 下拉 FC101/102/103/104/106/107/108/112；氧气斜率 FC109 | 通讯 F 列 `DB号-起始字节` | LAU 默认 DB14.SPARE、GE 默认 DB16.SPARE、隔离默认 DB5 |
-| EMO FC | 上传源码中的单个外层 FC 原样保留 | FC111 | EMO 结构体 DB 保留源码值 | 输入 DB3；LAU/GE 当前被重置为 DB14/DB16 SPARE |
-| LAU FC | 上传源码外层 FC 原样保留 | FC201 | 当前固定 DB14 | 输出 DB4、TEST DB3、无 TEST 回退 DB5 |
-| GE FC | GE 每 250 个从 FC212 分组；FC219 后跳到 FC223；风机/门禁/广播为 FC220/221/222 | FC211 | 通讯 D 列实际 DB | Q 使用 DB4；隔离使用 DB5 |
-| VG FC | 上传源码中的 VG/PSG 外层 FC 原样保留 | FC171 | 通讯 D 列实际 DB | I 位输入写 DB3 |
-| PT/HT FC | 上传源码编号原样保留，必须从 FC160 起并跳过 FC161 | FC161 | 通讯 D 列 `DB号-起始字节` | PIW 直接写入，不经 DB3 |
+| 侦测器 FC | 普通 DB/FC60–99，氧气 DB/FC54–59；通讯 F 列 DB 号同时决定结构体 DB 和外层 FC | 下拉 FC101/102/103/104/106/107/108/110；氧气斜率 FC109 | 通讯 F 列 `DB号-起始字节` | LAU 默认 DB201.SPARE、GE 默认 DB221.SPARE、隔离默认 DB5 |
+| EMO FC | FC121 | FC120 | DB121 | 输入 DB3；LAU/GE 空接口重置为 DB201.SPARE/DB221.SPARE |
+| LAU FC | FC201 | FC200 | DB201 | 输出 DB4、TEST DB3、无 TEST 回退 DB5 |
+| GE FC | GE 每 300 个按同号 DB/FC221–250 分组，预留上限 GE9000，FC220 为总控；风机/门禁/广播为 FC211/212/213 | FC210 | 通讯 D 列实际 DB | Q 使用 DB4；隔离使用 DB5 |
+| VG FC | FC181–189，旧外层 FC170/180 → FC181 | FC180 | 通讯 D 列实际 DB | I 位输入写 DB3 |
+| PT/HT FC | FC171–179，旧 FC160 → FC171 | FC170 | 通讯 D 列 `DB号-起始字节` | PIW 直接写入，不经 DB3 |
+
+当前编号以《DB与FC映射关系表.xlsx》「对应」H:M 列为准。普通 DET 和 O2 分别使用 DB/FC60–99 和 DB/FC54–59。旧 O2 DB89 可迁移至 DB59。DET_TAPE 需在通讯 F 列提供工程确认的号位，旧 58 与新版 O2 保留段冲突。DB 工具仅按识别出的设备类型迁移明确的旧 DB 编号，结构体初值和容量算法按现有模板处理。完整号段见 [STEP7 块编号占用清单](STEP7块编号占用清单.md)。
 
 ## 5. DB 工具详细契约
 
@@ -172,7 +179,7 @@ restoreImportedStrikethrough(workbook);
 - 仅处理非 UDT 的 DET `STRUCT` 声明行注释。
 - 联合通讯 E 列结构体名与 F 列实际 DB 校验映射。
 - 源码已有 DB 内结构体不足时，补齐缺失声明及该结构体全部 BEGIN 初值。
-- 支持普通 DET、DET_TAPE、DET_O2 和未知前缀人工分类。
+- 支持普通 DET、DET_O2 和额外 DET 前缀人工分类。映射表未分配 DET_TAPE 的 DB 号段，通讯表跳过该类数据，源码含该类结构体时中止。
 - 支持按完整 DB 扩展，每个 DB 固定 1 个 SPARE + 最多 80 个 DET。
 
 #### 通讯点表契约
@@ -191,7 +198,8 @@ restoreImportedStrikethrough(workbook);
 
 - 只在源码已存在的 DB 内补齐缺失结构体。
 - 通讯表中存在但源码没有对应 DB 的项只记录为跳过，不自动创建 DB。
-- 完整 DB 扩展必须经过安全起始 DB 二次确认。
+- DET 与 UDT 均在明确的旧号迁移后校验源码及通讯表 DB。引用合法但源码未包含的 DB 时记入跳过日志，超出类型号段时中止并定位到源码行或通讯表单元格。
+- 整块扩展在建议起点、确认起点、执行生成三个步骤校验类型号段和源码占用。超限时提示申请数量、允许号段和连续可用容量。起始号由用户对照目标 CPU 的完整块清单二次确认。
 - DET/UDT 确认扩展后只暂存待执行参数，不克隆源码、不写入注释且不生成最终复制/下载结果；用户再次点击“写入注释”后才一次性完成 DB 扩展、声明、初值补齐、注释同步并输出最终文本。
 - 同名结构体被分配到不同 DB、结构体模板不完整或块边界异常时中止。
 
@@ -219,11 +227,11 @@ restoreImportedStrikethrough(workbook);
 #### Sheet 映射
 
 - GE：GC、GR、BSGS、BSGR、VDB、VMB、VDP、VMP。
-- FAN：设备同名/同前缀 Sheet 或“风机”Sheet。
-- ACS/MJ：“门禁”Sheet。
-- PA/PAS/GB：“广播”Sheet。
+- FAN/EEF：设备同名、同前缀或“风机”Sheet。
+- ACS/MJ：设备同名、同前缀或“门禁”Sheet。
+- PA/PAS/GB：设备同名、同前缀或“广播”Sheet。
 - VG/PSG：同类别名 Sheet。
-- PT、HT、FM 等：设备同名或同前缀 Sheet。
+- EMO、EQ/SEI、UVIR、PT、HT、TT、LAU：设备同名或同前缀 Sheet。
 
 GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE FC 工具中维护两份不同列表。
 
@@ -231,7 +239,7 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 
 - 每个源 DB 必须以一个 SPARE 开始，并至少包含一个实际 UDT。
 - 补齐只发生在源码已有 DB；其他通讯 DB 记录跳过。
-- 新增完整 DB 必须二次确认未占用编号。
+- 源码和通讯表 D 列 DB 均须通过[按设备类型划分的号段校验](STEP7块编号占用清单.md#db-工具)。新增完整 DB 必须二次确认未占用编号，其中 DB214–219 为风机、门禁、广播共享预留。
 - 确认扩展后只暂存待执行参数，不克隆源码、不写入注释且不生成最终复制/下载结果；再次点击“写入注释”后才执行 DB 扩展、声明、初值补齐与注释同步。
 - 修改 UDT 编号、结构体容量或初值格式时必须同时验证声明与全部初值都被克隆。
 
@@ -259,7 +267,8 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 - B2=`IO-LIST-Tagname`，E2=`PLC-Tagname`。
 - B 为空或带删除线时删除对应网络。
 - F 列 DB 号同时驱动 DET 结构体引用和当前外层 FC 号。
-- 普通/TAPE 结构体步长按 56 字节校验，氧气按 62 字节校验。
+- 普通/TAPE 结构体步长按 56 字节校验，氧气按 62 字节校验。有效 PLC-Tagname 的格式为 `DET编号`、`DET_O2_编号` 或 `DET_TAPE_编号`；取消行（B 列空白或删除线）不要求填写有效 F 列。
+- 源码网络中的 `DET := DBx.结构体` 必须与外层 `FUNCTION FC x` 同号，普通和氧气网络还必须落在各自占用号段内。旧氧气 FC/DB89 按兼容规则迁移到 FC/DB59。
 
 ### 6.3 IO 与 TAPE 输入
 
@@ -282,10 +291,10 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 | FC106 | DET_SUB_3_5 | 3 | 5 |
 | FC107 | DET_SUB_3_8 | 3 | 8 |
 | FC108 | DET_SUB_3_2 | 3 | 2 |
-| FC112 | DET_SUB_5_5 | 5 | 5 |
+| FC110 | DET_SUB_5_5 | 5 | 5 |
 | FC109 | 氧气带斜率专属 FC | 5 | 3 |
 
-当前版本会按接口数量重建 LAU1.../GE1... 行，但统一写为 `DB14.SPARE` 和 `DB16.SPARE`。每个外层 FC 最多 80 个网络；通讯 F 列出现新的 DB/外层 FC 时允许从已有模板扩展整个 `FUNCTION FC`。
+当前 DET 版本会按接口数量重建 LAU1.../GE1... 行，分别写为 `DB201.SPARE` 和 `DB221.SPARE`。内部 FC 调用值必须来自页面预设，氧气斜率模式强制调用 FC109。每个外层 FC 最多 80 个网络；通讯 F 列出现新的 DB/外层 FC 时允许从已有模板扩展整个 `FUNCTION FC`。
 
 ### 6.5 SIG_MODE
 
@@ -304,21 +313,23 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 
 - 改内部 FC：修改 `INTERNAL_FCS`、FC109 分支、界面说明、帮助页和模板接口数量验证。
 - 改外层 FC 规则：当前外层 FC 与通讯 F 列 DB 号相同，必须同时确认 DB/FC 同号是否仍是项目约定。
-- 改 LAU/GE DB：修改 SPARE 引用、未来联锁解析默认值和所有验证模板。
+- 改 LAU/GE DB：修改 DET、EMO 的 SPARE 引用、未来联锁解析默认值和所有验证模板。
 - 改 DB3/DB5：修改数字输入转换与区域隔离默认地址。
 
 ## 7. FC EMO 处理块
 
 ### 7.1 当前功能
 
-- 仅处理包含 `CALL FC 111` 和 `EMO := DBx.EMOxxx` 的网络。
+- 处理包含 FC120 或旧 FC111 调用及 EMO 参数的网络，输出外层 FC121。
 - 第一个 NETWORK 必须是 `GMS_GASRM_EMO_MASTER`。
 - 当前源码必须且只能包含一个 `BEGIN` 和一个 `END_FUNCTION`，即只支持一个外层 FC。
 - EMO001 起编号必须连续。
 - 通讯 B 为空或带删除线时删除网络；有效但源码缺少时复制现有 EMO 网络模板扩展。
 - NC/NO I 位地址转换为 DB3。
-- EMO 结构体 DB 保留源码中的 DB，不由通讯表改写。
-- 当前生成时会把全部 `LAU1...` 重置为 `DB14.SPARE`、`GE1...` 重置为 `DB16.SPARE`。
+- EMO 结构体使用 DB121。
+- 当前生成时会把全部 `LAU1...` 重置为 `DB201.SPARE`、`GE1...` 重置为 `DB221.SPARE`。
+- 输出固定为外层 FC121、内部 FC120、EMO 结构体 DB121；旧内部调用 FC111 会迁移到 FC120。生成前后校验外层块、CALL 和结构体 DB 编号。
+- 通讯表 E 列接受连续的 `EMO001...` 编号及唯一全厂主 EMO；以 EMO 开头但格式错误的标识会定位到单元格并中止。
 
 ### 7.2 通讯点表契约
 
@@ -348,16 +359,16 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 
 ### 7.5 改号影响
 
-- 改内部 FC111：修改网络识别、校验、模板和帮助说明。
+- 改内部 FC120：修改网络识别、校验、模板和帮助说明。
 - 改 DB3：修改 NC/NO 地址转换。
-- 改 EMO 结构体 DB：当前由源码模板保留，应修改源模板，不应在通讯解析中硬编码。
-- 改 LAU/GE SPARE DB：修改两个重置正则的替换值，并同步未来联锁配置。
+- 改 EMO 结构体 DB 时同步更新 FC 参数和 DB 工具的迁移关系。
+- 改 LAU/GE SPARE DB：修改共享编号配置并同步 DET、EMO 工具和未来联锁配置。
 
 ## 8. FC LAU 处理块
 
 ### 8.1 当前功能
 
-- 识别 `CALL FC 201` 和 `LAU := DBx.LAUxxx`。
+- 识别 FC200 或旧 FC201 内部调用及 `LAU := DBx.LAUxxx`，输出唯一外层 FC201、内部 FC200 和 DB201 结构体引用；旧 DB 引用会统一改写为 DB201。
 - 通讯 C 列必须从 LAU001 连续编号。
 - 支持红蜂鸣合并、红黄蜂鸣、绿灯独立三种预设。
 - 预设点位后缀来自设备类型配置和 `TagNameGenerator`。
@@ -374,11 +385,12 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 | C | PLC-Tagname：LAUxxx |
 
 - B2=`IO-LIST-Tagname`，C2=`PLC-Tagname`。
-- 当前 LAU 工具不读取通讯 D 列结构体 DB，结构体固定写入 DB14。
+- 当前 LAU 工具不读取通讯 D 列结构体 DB，结构体固定写入 DB201。
+- C 列必须为 `LAU` 加三位编号并从 LAU001 连续；`LAU` 开头但格式错误的值会指出工作表单元格并中止。
 
-### 8.3 DB14 地址算法
+### 8.3 DB201 地址算法
 
-- `LAU001.G = DB14.DBX 32.6`。
+- `LAU001.G = DB201.DBX 32.6`。
 - 每个 LAU 递增 18 字节。
 - BUZZER 相对 G 偏移 12 bit。
 
@@ -389,7 +401,7 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 - 所有有效 LAU 必须使用同一个预设。
 - 所选预设要求的 Q 点缺失、重复、删除线或非法地址时中止。
 - TEST 点缺失只警告并回退，不阻断。
-- 当前外层 FC 结构按上传源码保留，不依据通讯表自动创建新的外层 FC。
+- 源码必须且只能包含一个外层 FUNCTION FC。结果固定为外层 FC201、内部 FC200、DB201 结构体引用，并在生成后校验这三个编号；旧内部 CALL FC201 会迁移到 FC200。
 
 ## 9. FC GE 处理块
 
@@ -410,18 +422,20 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 | D | 实际结构体 DB，接受 `DB100` 或 `DB100-8` |
 
 - B2=`IO-LIST-Tagname`，C2=`PLC-Tagname`。
-- B 为空或删除线时删除网络。
+- C 列设备编号必须符合对应类别格式；以 GE/FAN/MJ/ACS/GB/PA/PAS 开头但格式错误时定位到单元格并中止。
+- B 为空或删除线时删除网络，此类取消行不要求填写 D 列。有效设备的 D 列必须为新版类别 DB 号或兼容的旧号。
 - GE/FAN 编号必须从 1 连续；门禁和广播按各自前缀连续校验。
+- GE 编号所属外层 FC 由每 300 个分组确定，D 列经旧号映射后必须与该外层 FC 同号；风机、门禁、广播分别校验 DB211/212/213 或共享预留 DB214–219。
 
 ### 9.3 外层 FC 分配
 
-- 每个 GE 外层 FC 最多 250 个结构体。
-- GE0001–GE0250：FC212。
-- GE0251–GE0500：FC213。
-- 依次递增到 FC219。
-- FC220、FC221、FC222 被风机、门禁、广播占用，GE 后续从 FC223 继续。
-- FAN 固定 FC220，门禁固定 FC221，广播固定 FC222。
-- 网络内部固定 `CALL FC 211`。
+- 每个 GE 外层 FC 对应同号 DB 中的 300 个结构体。STEP7 实际编译容量以目标 CPU 为准。
+- GE0001–GE0300：FC221。
+- GE0301–GE0600：FC222。
+- 依次按每 300 个递增到 FC250（GE8701–GE9000）。
+- FC220 为 GE 总控，由工程维护。
+- FAN 固定 FC211，门禁固定 FC212，广播固定 FC213。
+- 每个设备网络必须且只能包含一个 `CALL FC 210`；旧内部 FC211 允许读取并在输出中迁移到 FC210。
 
 ### 9.4 IO 与网络
 
@@ -438,12 +452,13 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 - 只读取、校验和生成源码已出现的类别。
 - 通讯表存在但源码完全未出现的类别不得新增网络或外层 FC。
 - 已进入处理范围后，缺少的目标外层 FC 可从源码模板追加。
+- 输出后复核每个设备网络的外层 FC、内部 FC210 和 `GE := DBx.设备编号` 与通讯表分配一致；GE 使用同号 DB/FC221–250，超出 GE9000 时中止，其他类别按其固定外层 FC 和 D 列映射 DB。
 
 ### 9.6 改号影响
 
-- 改每 FC 容量：修改 `GE_STRUCTURES_PER_FC`、分组测试、帮助说明和存储器容量验证。
-- 改起始/保留 FC：修改 FC212、FC220、保留数量 3 和各类别固定 FC 映射。
-- 改内部 FC211：修改网络校验和模板。
+- 改每 FC 容量：修改 `GE_STRUCTURES_PER_FC`、分组测试、帮助说明和存储器容量验证。当前每块 300 个结构体，GE 预留范围为 GE0001–GE9000。
+- 改起始/保留 FC：更新共享编号配置中的 GE 号段和各类别固定 FC 映射。
+- 改内部 FC210：修改网络校验和模板。
 - 改 DB4/DB5：修改 Q 地址和隔离地址生成。
 - 改 GE 实际 DB：优先修改通讯 D 列，不应恢复为固定 DB100。
 
@@ -452,10 +467,11 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 ### 10.1 当前功能
 
 - VG 与 PSG 是同一设备的别名。
-- 通讯点表只能使用 VG 或 PSG 一类 Sheet，同时存在时中止。
+- 通讯点表只能使用 VG 或 PSG 一类 Sheet，同时存在时中止；同类别名 Sheet 可有多个。
 - 通讯 B/C/D 分别为 IO TagName、结构体编号、实际 DB。
-- 外层 FC 编号按源码原样保留，可处理多个 VG/PSG FC。
-- 内部固定 `CALL FC 171`。
+- D 列允许 `DB号` 或 `DB号-偏移`，活动点位应使用 DB181–189；旧 DB17 映射至 DB181。B 为空或带删除线时取消网络，取消行无需 D 列。
+- 外层使用 FC181–189，旧外层 FC170/180 迁移至 FC181；每个设备网络必须且只能调用 FC180，旧内部 FC171/181 会迁移。
+- 源码限使用一个或多个不重复的外层 FUNCTION FC。输出前校验外层 FC 在允许范围内、内部调用为 FC180，并将结构体引用写成通讯 D 列映射后的 DB。
 - B 为空或删除线、源码孤立网络均删除。
 - 通讯有效但源码缺少的网络追加到最后一个 VG/PSG 外层 FC，不新建外层 FC。
 
@@ -468,20 +484,20 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 
 ### 10.3 改号影响
 
-- 改内部 FC171：修改 CALL 校验、模板和帮助说明。
+- 改内部 FC180：修改 CALL 校验、兼容旧调用列表、输出复核和帮助说明。
 - 改 DB3：修改 I 地址转换。
 - 改结构体 DB：只需更新通讯 D 列；源码网络会被同步为对应 DB。
-- 改外层 FC：当前由上传源码控制，不应在工具中增加固定映射。
+- 改外层 FC 范围：修改有效范围检查、旧 FC170/180 迁移和输出校验；保留缺失网络追加到最后一个现有 VG/PSG 外层 FC 的规则。
 
 ## 11. FC PT/HT 处理块
 
 ### 11.1 类型与外层 FC
 
-- PT 与 HT/TT 互斥，同一源码不能混合。
-- HT 与 TT 是别名，但通讯点表同时存在 HT 和 TT Sheet 时中止。
+- 单次生成只处理 PT 或 HT/TT 一类，同一 STL 源文件不能混合两类网络。工具从 STL 结构体前缀识别本次类型，只读取匹配类型的通讯 Sheet；项目两类都有时应分别用各自的 STL 运行两次。
+- HT 与 TT 是别名，但一次 HT/TT 生成的通讯点表不能同时包含 HT 和 TT Sheet。
 - 不兼容旧 FM Sheet。
-- 目标外层 FC 必须从 FC160 起并跳过 FC161，编号按上传源码保留。
-- 每个上传外层 FC 通过已有 `PT := DBx.结构体` 绑定一个通讯 Sheet/DB。
+- 外层使用 FC171–179，旧 FC160 迁移至 FC171。
+- 每个上传外层 FC 通过已有 `PT := DBx.结构体` 绑定一个通讯 Sheet/DB；经旧号映射后，外层 FC 编号必须与结构体 DB 同号。
 - 每个 FC 最多 200 个有效网络。
 - 不为源码未包含的 DB 创建新外层 FC。
 
@@ -495,11 +511,11 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 
 - B2=`IO-LIST-Tagname`，C2=`PLC-Tagname`。
 - 同一 Sheet 只能对应一个 DB，同一 DB 不能由两个 Sheet 重复声明。
-- B 为空或删除线时删除网络。
+- B 为空或删除线时删除网络，此类取消行无需 D 列；活动设备仍必须提供 DB 号和结构体起始字节。
 
 ### 11.3 网络生成
 
-- 内部固定 `CALL FC 161`。
+- 每个设备网络必须且只能包含一个 `CALL FC 170`；旧内部 FC161 会迁移至 FC170。
 - 接口左侧固定使用 `PT`，HT/TT 也写为 `PT := DBx.HTxxx/TTxxx`。
 - `SIG_MODE := 0`。
 - `AI_IN := 0.000000e+00`。
@@ -509,8 +525,8 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 
 ### 11.4 改号影响
 
-- 改内部 FC161：还必须修改外层 FC 跳过规则，避免外层占用新的内部 FC。
-- 改外层起始 FC160：修改源码分析约束和界面说明；上传源码编号仍应为主。
+- 改内部 FC170：还必须修改外层 FC 跳过规则、兼容调用列表和输出复核，避免外层占用新的内部 FC。
+- 改外层起始号时同步调整源码校验、旧号迁移及帮助说明。
 - 改单 FC 容量 200：修改 `MAX_NETWORKS_PER_FC` 和容量测试。
 - 改结构体布局：修改 `+32/+36` 偏移和真实通讯样例验证。
 
@@ -596,7 +612,7 @@ interface Step7StructureReference {
 
 #### EMO
 
-- C 列解析结果写入源码 `CALL FC 111` 已有的 `GE1...` 接口。
+- C 列解析结果写入源码 `CALL FC 120` 已有的 `GE1...` 接口。
 - D 列解析结果写入已有的 `LAU1...` 接口。
 - 接口容量必须从网络模板实际接口行识别，不能假设永远是 10+10。
 - 数量不足时剩余接口写 SPARE；超过模板接口容量时中止。
@@ -612,12 +628,12 @@ interface Step7StructureReference {
 
 ```ts
 interface Step7InterlockDefaults {
-  lauSpareRef: string; // 当前 DB14.SPARE
-  geSpareRef: string;  // 当前 DB16.SPARE
+  lauSpareRef: string; // 当前 DB201.SPARE
+  geSpareRef: string;  // 当前 DET/EMO 均为 DB221.SPARE
 }
 ```
 
-推荐将默认值集中到独立配置模块，并由 EMO 与 DET 共用。修改默认 DB 时只改一处，同时由校验器确认格式为 `DB<number>.<identifier>`。
+推荐将默认值集中到独立配置模块，并由 EMO 与 DET 共用校验逻辑、分别配置默认值。修改默认 DB 时同步更新对应工具，同时由校验器确认格式为 `DB<number>.<identifier>`。
 
 ### 12.7 推荐模块边界
 
@@ -656,8 +672,8 @@ interface Step7NumberingProfile {
   ioOutputMirrorDb: number;      // 当前 4
   commonSignalDb: number;        // 当前 5
   lauStructureDb: number;        // 当前 14
-  lauSpareRef: string;           // 当前 DB14.SPARE
-  geSpareRef: string;            // 当前 DB16.SPARE
+  lauSpareRef: string;           // 当前 DB201.SPARE
+  geSpareRef: string;            // 当前 DET/EMO 均为 DB221.SPARE
   emoInternalFc: number;         // 当前 111
   lauInternalFc: number;         // 当前 201
   geInternalFc: number;          // 当前 211
@@ -708,7 +724,7 @@ interface Step7NumberingProfile {
 - GE 固定隔离地址。
 - 每个位地址的业务含义是否仍一致，不能只换 DB 号而忽略位偏移。
 
-### 14.4 修改 DB14
+### 14.4 修改 DB201
 
 检查：
 
@@ -718,12 +734,12 @@ interface Step7NumberingProfile {
 - 未来联锁目标索引和旧版回退。
 - LAU DB 源模板和 UDT 布局。
 
-### 14.5 修改 DB16 SPARE
+### 14.5 修改 GE SPARE DB
 
 检查：
 
 - EMO 的 GE1...重置。
-- DET 的 GE1...重建。
+- DET 的 GE1...重建（当前使用 DB221.SPARE）。
 - 未来 `geSpareRef` 公共配置。
 - 注意实际 GE 结构体仍由通讯 D 列决定，不要把实际引用统一改成新的 SPARE DB。
 
@@ -740,7 +756,7 @@ interface Step7NumberingProfile {
 
 ### 14.7 修改外层 FC
 
-- EMO、LAU、VG、PT/HT 主要以上传源码为准，应优先修改源 STL，不要增加无依据的固定映射。
+- EMO、LAU 使用映射表的外层号。VG、PT/HT 使用各自号段，明确的旧主块编号可迁移。
 - DET 当前外层 FC 与通讯 F 列 DB 号绑定，改动会同时影响 DB/FC 对应关系。
 - GE 由结构体编号自动计算，必须修改分组公式和保留号段。
 
@@ -783,7 +799,7 @@ interface Step7NumberingProfile {
 - C/D 为空全部 SPARE。
 - 多值顺序保持。
 - 重复值、目标缺失、目标删除线、DB 缺失和容量溢出中止。
-- 修改 LAU/GE DB 后不残留 DB14/DB16 硬编码。
+- 修改 LAU/GE DB 后对应的固定引用和迁移规则同步更新。
 - 源网络其他参数、地址段和 TITLE 不被联锁编辑器误改。
 
 ## 16. 尚需在联锁功能开发前确认的业务问题

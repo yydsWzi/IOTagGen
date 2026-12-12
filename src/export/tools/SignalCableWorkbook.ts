@@ -6,6 +6,22 @@ import { getExcelCellString, restoreImportedStrikethrough } from './ExcelCellUti
 import type { SignalCableDevice } from './SignalCablePlan';
 import { formatSignalCable } from './SignalCableSizing';
 
+export function getSignalCableFilename(sourceFilename: string, now = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const date = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('');
+  const time = pad(now.getHours()) + pad(now.getMinutes());
+  const timestamp = date + '_' + time;
+  const stem = sourceFilename.replace(/\.(?:xlsx|xlsm|xlsb|xls)$/i, '');
+  const tableName = /(^|[^A-Za-z0-9])IO[-_ ]+List(?=$|[^A-Za-z0-9])/i;
+  const oldTimestamp = /([_ -])\d{8}_\d{4}$/;
+  if (!tableName.test(stem)) {
+    return stem.replace(oldTimestamp, '') + '-CONTROL_CABLE_LIST_' + timestamp + '.xlsx';
+  }
+  const cableStem = stem.replace(tableName, '$1CONTROL_CABLE_LIST');
+  return (oldTimestamp.test(cableStem) ? cableStem.replace(oldTimestamp, '$1' + timestamp)
+    : cableStem + '_' + timestamp) + '.xlsx';
+}
+
 const firstDataRow = 2;
 const titleMerge = { s: { r: 0, c: 0 }, e: { r: 0, c: HEADERS.length - 1 } };
 const widths = [4, 7, 32, 12, 35, 28, 30, 10, 36, 12, 10, 16];
