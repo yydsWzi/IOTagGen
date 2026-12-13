@@ -50,3 +50,5 @@ v1.9.0 的正式产物位于 `dist/release-v1.9.0/windows/`。其中 `PLC IO工�
 v1.9.1 的正式产物位于 `dist/release-v1.9.1/windows/`。其中 `PLC IO工具 1.9.1.exe` 是便携版，`PLC IO工具 Setup 1.9.1.exe` 是安装版。
 
 v1.10.0 的正式产物位于 `dist/electron/`。其中 `PLC IO工具 1.10.0.exe` 是上传到 GitHub Release 的版本化便携版，`PLC IO工具 Setup 1.10.0.exe` 是安装版。每次本地构建还会额外生成固定名称的 `PLC IO工具.exe`，供桌面快捷方式长期指向。固定名称文件不上传到 GitHub Release。
+
+v1.10.1 的正式产物位于 `dist/release-v1.10.1/publish/`。`PLC IO工具 1.10.1.exe` 是可直接运行的便携版，`PLC IO工具 Setup 1.10.1.exe` 是安装版。本地固定名称便携版位于 `dist/electron/PLC IO工具.exe`。
