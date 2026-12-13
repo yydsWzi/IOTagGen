@@ -33,6 +33,8 @@
 3. 在发布提交中同步 `package.json`、`package-lock.json` 及更新日志。执行 `npm.cmd run check` 与 `npm.cmd run build`；提供 Windows 版时再执行 `npm.cmd run electron:build`，核对安装版和便携版的实际文件名与版本，并用脱敏样表验证发布产物。
 4. 在经过验证的构建提交上创建对应版本的注释标签，推送 `main` 与该标签。在 GitHub Releases 选择已推送的标签，上传同一构建的安装版与便携版 EXE，将该版本的更新摘要填入发布说明。核对附件 SHA-256 和公开下载入口，发布成功后在 `CHANGELOG.md` 记录实际发布日期和 Release 链接。
 
+公开打包前，对 Vite 产物中的两份 STEP7 通讯点表模板副本执行 `node scripts/sanitize-step7-release-templates.cjs <渲染产物目录>`。脚本清理旧工程工作簿外链和文档属性，并核对工作表、公式及样式资源。
+
 平时将用户可感知的变化写入更新日志的「未发布」区，按需使用「新增」「改进」「修复」「兼容性」。发布时将对应条目移到版本标题下，网站只摘取与用户操作相关的内容。
 
 ## 本地 EXE 路径
@@ -47,4 +49,4 @@ v1.9.0 的正式产物位于 `dist/release-v1.9.0/windows/`。其中 `PLC IO工�
 
 v1.9.1 的正式产物位于 `dist/release-v1.9.1/windows/`。其中 `PLC IO工具 1.9.1.exe` 是便携版，`PLC IO工具 Setup 1.9.1.exe` 是安装版。
 
-v1.10.0 的正式产物位于 `dist/electron/`。其中 `PLC IO工具 1.10.0.exe` 是便携版，`PLC IO工具 Setup 1.10.0.exe` 是安装版。
+v1.10.0 的正式产物位于 `dist/electron/`。其中 `PLC IO工具 1.10.0.exe` 是上传到 GitHub Release 的版本化便携版，`PLC IO工具 Setup 1.10.0.exe` 是安装版。每次本地构建还会额外生成固定名称的 `PLC IO工具.exe`，供桌面快捷方式长期指向。固定名称文件不上传到 GitHub Release。

@@ -1,10 +1,12 @@
-// DB与FC映射关系表.xlsx · 对应 H:M
+// 已登记的编号以 CS-GMS-PLC.asc 为准，扩展号段见 STEP7 块编号占用清单。
+const EQ_DATA_DB = 131;
+
 export const STEP7_BLOCKS = {
   detFiveFive: 110,
   det: { normal: [60, 99], oxygen: [54, 59] },
   udt: {
     EMO: [121, 129], UVIR: [161, 169], PT: [171, 179], VG: [181, 189],
-    LAU: [201, 209], GE: [221, 250], EQ: [130, 130], FAN: [211, 211],
+    LAU: [201, 209], GE: [221, 250], EQ: [EQ_DATA_DB, EQ_DATA_DB], FAN: [211, 211],
     MJ: [212, 212], PA: [213, 213],
   },
   emo: { db: 121, outer: 121, inner: 120, legacyInner: 111 },
@@ -20,7 +22,7 @@ const DB_MOVES: Record<string, Readonly<Record<number, number>>> = {
   LAU: { 14: STEP7_BLOCKS.lau.db },
   PT: { 30: 171 },
   VG: { 17: 181 },
-  EQ: { 11: 130 },
+  EQ: { 11: EQ_DATA_DB, 130: EQ_DATA_DB },
   UVIR: { 13: 161 },
   GE: { 100: 221, 101: 222 },
   FAN: { 120: 211 },

@@ -2,6 +2,13 @@
 
 ## 未发布
 
+## v1.10.1
+
+- 按工程符号表校正 STEP7 主用编号。EQ/SEI 使用 DB131、外层 FC131、内部 FC130，UDT 工具将旧 DB11 和 DB130 迁移至 DB131。
+- 通讯点表支持普通 DET 扩展至 DB99。风机、门禁和广播分别使用 DB211、DB212、DB213，扩展使用共享预留 DB214–219。
+
+- 本地 Electron 构建额外生成固定名称的 `PLC IO工具.exe` 便携版，桌面快捷方式可持续使用该路径。GitHub Release 提供带版本号的安装版和便携版。
+
 ## v1.10.0（2026-12-12）
 
 提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.10.0)

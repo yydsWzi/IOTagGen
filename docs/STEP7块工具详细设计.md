@@ -18,7 +18,7 @@ DB IO 注释同步、DET/UDT 数据块注释，以及 FC DET、EMO、LAU、GE、
 - **当前实现**：源码已经具备，修改时必须保持兼容。
 - **规划契约**：为后续开发确定的数据流和修改边界，当前版本尚未自动写入联锁接口。
 
-如果本文档与旧脚本、旧模板注释或零散记录冲突，以当前源码、`AGENTS.md` 和用户最新确认规则为准；修复冲突时必须同时更新本文档、核心产品文档和前端帮助页。
+DB/FC 编号以 `CS-GMS-PLC.asc` 的符号登记和第 4 节的扩展预留规则为准。其他业务规则按 `AGENTS.md` 和用户最新确认的约定执行。修复冲突时必须同时更新本文档、核心产品文档和前端帮助页。
 
 ## 2. 工具范围与代码入口
 
@@ -56,7 +56,7 @@ STEP7 工具中的源码、通讯点表、IO-List 和辅助表格文件选择必
 
 ### 2.2 PIW符号生成
 
-- 第一个英文逗号界定长度前缀，其值不参与字段解析。逗号分列源以 6 列变量和 7 列块记录区分行型。`GMS.ASC` 和 `GDS.ASC` 实际是 126 字节定宽正文，按 24/12/10/80 字节分出符号名、地址、类型和注释。只识别变量行地址字段中的 PIW，名称为 PIW 的 VAT 不参与。原始记录按原顺序保留，非 PIW 条目的原字符串原样输出。
+- 第一个英文逗号界定长度前缀，其值不参与字段解析。逗号分列源以 6 列变量和 7 列块记录区分行型。`CS-GMS-PLC.asc` 使用 126 字节定宽正文，按 24/12/10/80 字节分出符号名、地址、类型和注释。只识别变量行地址字段中的 PIW，名称为 PIW 的 VAT 不参与。原始记录按原顺序保留，非 PIW 条目的原字符串原样输出。
 - 仅扫描所选 PLC 的盘柜 Sheet。L 列为 AI、P 列 Description 非空且 O:R 无删除线时，以 J 列 PIW 地址参与处理。与原表唯一 PIW 地址匹配时只更新注释，名称不同则记录差异并沿用原名称和类型。未匹配、无注释或取消点位保留原表记录。
 - 由 IO-List 自动新增原表缺少的 PIW。名称取 O 列，空名称使用 `AI_PIW_<地址>`，类型为 INT。新增名称须符合 1–24 字符的 STEP7 命名约束，地址须为 0–8192 的偶数。按原表全量名称（忽略大小写）、整数绝对地址及有效 IO 点位排查冲突。日志列出新增数量、注释和名称差异、重复与冲突的工作表及行号；存在重复或冲突时整次停止导出。
 - 每个新增项以 `126,` 开头。逗号分列源按六列无空格分隔输出，定宽源以原布局追加。新增及改写注释的英文逗号转为中文逗号，过长时按 GBK 截断至 80 字节并提示。全量文件统一输出无 BOM 的 GBK 和 CRLF。
@@ -110,14 +110,14 @@ restoreImportedStrikethrough(workbook);
 | `DB4.DBX` | Q 区数字输出镜像 | LAU、GE | 高；多个 FC 工具共用 |
 | `DB5.DBX` | 公共默认量、隔离量和设备类型隔离 | LAU、DET、GE | 高；不同位地址含义不同 |
 | `DB201` | LAU 结构体及 LAU SPARE | LAU、EMO、DET | 高；结构体引用和 LAU 固定偏移算法同时依赖 |
-| `DB16` | 历史 GMS/GDS 符号中的 VMB DB | EMO、DET 不再作为 GE 空引用 | 中；实际 GE 结构体 DB 由通讯表 D 列决定 |
+| `DB16` | 旧工程的 VMB DB 号 | EMO、DET 当前统一使用 `DB221.SPARE` | 中；实际 GE 结构体 DB 由通讯表 D 列决定 |
 | `DB221.SPARE` | GE 接口空引用 | DET、EMO | 中；实际 GE 结构体 DB 由通讯表 D 列决定 |
 
 不得只对模板或单个组件做字符串替换。修改这些 DB 时必须按第 14 节检查所有调用方。
 
 ## 4. 编号与结构体来源总表
 
-各工具固定引用、动态分配范围和本地 GMS/GDS 符号表占用见 [STEP7 DB 与 FC 编号占用清单](./STEP7块编号占用清单.md)。
+各工具固定引用、动态分配范围和 CS-GMS-PLC 符号登记详见 [STEP7 DB 与 FC 编号占用清单](./STEP7块编号占用清单.md)。
 
 | 工具 | 外层块编号 | 内部调用 | 主结构体 DB 来源 | 其他固定引用 |
 |---|---|---|---|---|
@@ -127,11 +127,11 @@ restoreImportedStrikethrough(workbook);
 | 侦测器 FC | 普通 DB/FC60–99，氧气 DB/FC54–59；通讯 F 列 DB 号同时决定结构体 DB 和外层 FC | 下拉 FC101/102/103/104/106/107/108/110；氧气斜率 FC109 | 通讯 F 列 `DB号-起始字节` | LAU 默认 DB201.SPARE、GE 默认 DB221.SPARE、隔离默认 DB5 |
 | EMO FC | FC121 | FC120 | DB121 | 输入 DB3；LAU/GE 空接口重置为 DB201.SPARE/DB221.SPARE |
 | LAU FC | FC201 | FC200 | DB201 | 输出 DB4、TEST DB3、无 TEST 回退 DB5 |
-| GE FC | GE 每 300 个按同号 DB/FC221–250 分组，预留上限 GE9000，FC220 为总控；风机/门禁/广播为 FC211/212/213 | FC210 | 通讯 D 列实际 DB | Q 使用 DB4；隔离使用 DB5 |
+| GE FC | GE 每 300 个按同号 DB/FC221–250 分组，预留上限 GE9000，FC220 为总控。风机/门禁/广播为 FC211/212/213 | FC210 | GE 取通讯 D 列实际 DB，风机/门禁/广播分别校验 DB211/212/213 | Q 使用 DB4；隔离使用 DB5 |
 | VG FC | FC181–189，旧外层 FC170/180 → FC181 | FC180 | 通讯 D 列实际 DB | I 位输入写 DB3 |
 | PT/HT FC | FC171–179，旧 FC160 → FC171 | FC170 | 通讯 D 列 `DB号-起始字节` | PIW 直接写入，不经 DB3 |
 
-当前编号以《DB与FC映射关系表.xlsx》「对应」H:M 列为准。普通 DET 和 O2 分别使用 DB/FC60–99 和 DB/FC54–59。旧 O2 DB89 可迁移至 DB59。DET_TAPE 需在通讯 F 列提供工程确认的号位，旧 58 与新版 O2 保留段冲突。DB 工具仅按识别出的设备类型迁移明确的旧 DB 编号，结构体初值和容量算法按现有模板处理。完整号段见 [STEP7 块编号占用清单](STEP7块编号占用清单.md)。
+当前编号以 [CS-GMS-PLC.asc](../模板文件/STEP7/CS-GMS-PLC.asc) 的符号登记为准。《DB与FC映射关系表.xlsx》「对应」A:F 列补充扩展预留号。已登记的设备块包括普通 DET 的 DB/FC60–79、O2 的 DB/FC59、GE 的 DB/FC221–240，以及 EQ/SEI 的 DB131、外层 FC131 和逻辑 FC130。普通 DET 可用 DB/FC60–99，O2 可用 DB/FC54–59，GE 可用 DB/FC221–250。旧 O2 DB89 迁移至 DB59。DET_TAPE 需在通讯 F 列提供工程确认的号位，旧 58 与 O2 保留段冲突。DB 工具按识别出的设备类型迁移明确的旧 DB 编号，结构体初值和容量算法按现有模板处理。
 
 ## 5. DB 工具详细契约
 
@@ -240,6 +240,7 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 - 每个源 DB 必须以一个 SPARE 开始，并至少包含一个实际 UDT。
 - 补齐只发生在源码已有 DB；其他通讯 DB 记录跳过。
 - 源码和通讯表 D 列 DB 均须通过[按设备类型划分的号段校验](STEP7块编号占用清单.md#db-工具)。新增完整 DB 必须二次确认未占用编号，其中 DB214–219 为风机、门禁、广播共享预留。
+- EQ/SEI 使用 DB131。源码和通讯 D 列中的旧 DB11、DB130 先按设备类型迁移至 DB131，再校验号段和冲突。
 - 确认扩展后只暂存待执行参数，不克隆源码、不写入注释且不生成最终复制/下载结果；再次点击“写入注释”后才执行 DB 扩展、声明、初值补齐与注释同步。
 - 修改 UDT 编号、结构体容量或初值格式时必须同时验证声明与全部初值都被克隆。
 
@@ -425,7 +426,7 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 - C 列设备编号必须符合对应类别格式；以 GE/FAN/MJ/ACS/GB/PA/PAS 开头但格式错误时定位到单元格并中止。
 - B 为空或删除线时删除网络，此类取消行不要求填写 D 列。有效设备的 D 列必须为新版类别 DB 号或兼容的旧号。
 - GE/FAN 编号必须从 1 连续；门禁和广播按各自前缀连续校验。
-- GE 编号所属外层 FC 由每 300 个分组确定，D 列经旧号映射后必须与该外层 FC 同号；风机、门禁、广播分别校验 DB211/212/213 或共享预留 DB214–219。
+- GE 编号所属外层 FC 由每 300 个分组确定，D 列经旧号映射后必须与该外层 FC 同号。风机、门禁、广播的 FC 工具分别校验 DB211、DB212、DB213，通讯点表生成和 UDT DB 工具可使用共享预留 DB214–219。
 
 ### 9.3 外层 FC 分配
 
@@ -433,6 +434,7 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 - GE0001–GE0300：FC221。
 - GE0301–GE0600：FC222。
 - 依次按每 300 个递增到 FC250（GE8701–GE9000）。
+- ASC 登记 FC221–240，对应 GE0001–GE6000。FC241–250 为扩展预留，对应 GE6001–GE9000。
 - FC220 为 GE 总控，由工程维护。
 - FAN 固定 FC211，门禁固定 FC212，广播固定 FC213。
 - 每个设备网络必须且只能包含一个 `CALL FC 210`；旧内部 FC211 允许读取并在输出中迁移到 FC210。
@@ -664,26 +666,26 @@ UI 组件只负责文件选择、用户选项、错误展示和下载，不应�
 
 ## 13. 建议的统一编号配置方向
 
-当前编号分散在多个组件常量、正则和模板中。后续如果项目频繁变更 DB/FC 编号，建议引入只读配置对象：
+设备编号和旧号迁移规则集中在 `Step7BlockNumbers.ts`。若后续将镜像 DB、固定引用和容量也集中维护，配置应沿用当前编号与布局。
 
 ```ts
 interface Step7NumberingProfile {
   ioInputMirrorDb: number;       // 当前 3
   ioOutputMirrorDb: number;      // 当前 4
   commonSignalDb: number;        // 当前 5
-  lauStructureDb: number;        // 当前 14
+  lauStructureDb: number;        // 当前 201
   lauSpareRef: string;           // 当前 DB201.SPARE
   geSpareRef: string;            // 当前 DET/EMO 均为 DB221.SPARE
-  emoInternalFc: number;         // 当前 111
-  lauInternalFc: number;         // 当前 201
-  geInternalFc: number;          // 当前 211
-  vgInternalFc: number;          // 当前 171
-  pthtInternalFc: number;        // 当前 161
-  geFirstOuterFc: number;        // 当前 212
-  geStructuresPerFc: number;     // 当前 250
-  fanOuterFc: number;            // 当前 220
-  accessOuterFc: number;         // 当前 221
-  broadcastOuterFc: number;      // 当前 222
+  emoInternalFc: number;         // 当前 120
+  lauInternalFc: number;         // 当前 200
+  geInternalFc: number;          // 当前 210
+  vgInternalFc: number;          // 当前 180
+  pthtInternalFc: number;        // 当前 170
+  geFirstOuterFc: number;        // 当前 221
+  geStructuresPerFc: number;     // 当前 300
+  fanOuterFc: number;            // 当前 211
+  accessOuterFc: number;         // 当前 212
+  broadcastOuterFc: number;      // 当前 213
 }
 ```
 
@@ -756,7 +758,7 @@ interface Step7NumberingProfile {
 
 ### 14.7 修改外层 FC
 
-- EMO、LAU 使用映射表的外层号。VG、PT/HT 使用各自号段，明确的旧主块编号可迁移。
+- EMO、LAU 使用 ASC 登记的外层号。VG、PT/HT 使用各自号段，明确的旧主块编号可迁移。
 - DET 当前外层 FC 与通讯 F 列 DB 号绑定，改动会同时影响 DB/FC 对应关系。
 - GE 由结构体编号自动计算，必须修改分组公式和保留号段。
 

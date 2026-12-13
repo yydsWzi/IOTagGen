@@ -69,7 +69,7 @@ const CATEGORY_PATTERNS: Record<Step7CommunicationCategory, RegExp> = {
   PT_TT: /\b(?:PT|HT|TT)\d{3}\b/gi,
   VG: /\b(?:VG|PSG)\d{3}\b/gi,
   DET_O2: /\bDET_O2_\d{3}\b/gi,
-  DET: /\bDET(?!_O2_)\d{3}\b/gi,
+  DET: /\bDET\d{3,4}\b/gi,
   LAU: /\bLAU\d{3}\b/gi,
   GE: /\bGE\d{4}\b/gi,
   FAN: /\bFAN\d{3}\b/gi,
@@ -77,6 +77,8 @@ const CATEGORY_PATTERNS: Record<Step7CommunicationCategory, RegExp> = {
   PA: /\b(?:PA|PAS|GB)\d{3}\b/gi,
 };
 
+// Auxiliary equipment has separate primary DBs and may only share the reserve.
+const SHARED_AUXILIARY_DBS = range(214, 219);
 const CATEGORY_DB_RANGES: Record<Step7CommunicationCategory, number[]> = {
   EQ: [],
   EMO: range(121, 129),
@@ -84,12 +86,12 @@ const CATEGORY_DB_RANGES: Record<Step7CommunicationCategory, number[]> = {
   PT_TT: range(171, 179),
   VG: range(181, 189),
   DET_O2: [59, 58, 57, 56, 55, 54],
-  DET: range(60, 79),
+  DET: range(60, 99),
   LAU: range(201, 209),
   GE: range(221, 250),
-  FAN: range(211, 219),
-  MJ: range(212, 219),
-  PA: range(213, 219),
+  FAN: [211, ...SHARED_AUXILIARY_DBS],
+  MJ: [212, ...SHARED_AUXILIARY_DBS],
+  PA: [213, ...SHARED_AUXILIARY_DBS],
 };
 
 type PT_TT_GROUP = 'DRY_VALVE' | 'VMP' | 'PT_HT_TT';

@@ -1,7 +1,7 @@
 {
   "name": "plc-io-tool",
   "private": true,
-  "version": "1.10.0",
+  "version": "1.10.1",
   "type": "commonjs",
   "main": "electron/main.js",
   "scripts": {
@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "check": "tsc --noEmit --incremental false",
     "electron:start": "electron .",
-    "electron:build": "npm run build && electron-builder"
+    "electron:build": "npm run build && electron-builder && node scripts/copy-portable-exe.cjs"
   },
   "build": {
     "appId": "com.example.plc-io-tool",

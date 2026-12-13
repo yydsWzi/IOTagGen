@@ -713,6 +713,7 @@ IO新增多PLC配置恢复（ModuleConfigGenerator / ConfigFromIOPage）：
 - DET_O2 识别兼容现有 IO 详情表的 `Equipment=DET` 写法。Equipment ID 或 TagName-SCADA 含独立 `_O2_` 段时归入 DET_O2，按 Equipment ID 合并后写入 `DET_O2_01`；普通 DET 写入 `DET01` 起始 Sheet。`O2` 仅按独立分隔字段识别，不会把 `SO2` 等气体名称误判为氧气 DET。
 - 由于名称识别存在误判可能，STEP7 通讯点表生成前显示 O2 DET 候选确认弹窗。候选按来源 Sheet 和行号列出并显示总数，用户取消勾选的候选通过临时排除键回到普通 DET 池；确认后才执行工作簿生成。
 - 每种已支持设备类型至少保留一张模板 Sheet。模板容量不足时按设备类型允许 DB 号段克隆 Sheet，并保留公式、样式、合并、列宽和行高。
+- 主用 DB 以 `CS-GMS-PLC.asc` 为准。EQ/SEI 使用 DB131，普通 DET 按 DB60–99 扩展，DET_O2 从 DB59 向 DB54 递减。风机、门禁、广播分别使用 DB211/212/213，扩展只分配尚未使用的共享预留 DB214–219。
 - 下载前将生成工作簿的业务数据按单元格合并回模板原始 XLSX 的对应工作表 XML。模板中未被 XLSX 写出器输出的空白样式单元格也会恢复，因此合并区域、联动列和功能列的边框不会断开。模板的单元格样式索引、字体、填充、边框、公式、合并、行列属性、工作表视图、扩展 XML 和 `<sheetPr><tabColor>` 均随模板保留；1500H 的 CPU 及从站样式表与 400H 设备样式表合并时同步保留全部样式资源。
 - 未知设备类型一次性列出，页面可统一归类到已有设备类别或统一跳过。设备类型一致性冲突仍按共享校验规则中止。
 - STEP7 通讯点表文件名从共享 IO 文件名提取 GMS/GDS 前的项目关键字，从 PLC 名称提取 GMS/GDS 及其后续编号，以 PLC 中的关键词为准，所有片段使用下划线连接，末尾追加 `通讯点表_YYYYMMDD_HHmm.xlsx`。
@@ -941,6 +942,8 @@ DET/UDT注释写入：
 所有读取 IO-List 的 STEP7 工具共用 PLC 选择上下文：导入后解析 Config/IO点位统计，单 PLC 自动选择，多 PLC 必须选择；解析器只扫描所选 PLC 的盘柜 Sheet，兼容 `_IO` 后缀和 `-`/`_` 规范化。通讯表与 IO-List 的选择相互独立，DET_TAPE 不读取 IO-List。
 
 全部 STEP7 DB/FC 工具的详细列契约、固定编号、源码修改范围、改号影响和未来联锁解析架构见 [`docs/STEP7块工具详细设计.md`](./STEP7块工具详细设计.md)。本节保留功能摘要；涉及 DB/FC 编号、SPARE 引用、通讯 C/D 联锁列或接口容量的改动时，以专项文档作为实施检查表。
+
+主用 DB/FC 以 `CS-GMS-PLC.asc` 登记为准，未登记的项目预留见 [编号占用清单](./STEP7块编号占用清单.md)。EQ/SEI 数据使用 DB131，工程符号中 FC131 为外层处理、FC130 为内部逻辑。UDT 工具会将 EQ/SEI 的旧 DB11 或 DB130 迁移到 DB131。
 
 STEP7 工具主页将 DB、FC 和自动组态作为同级入口。`AutoConfigTool` 从 Zustand 读取目标 PLC。内置 `Step7AutoHw.cfg` 用于 410-5H + ET200SP HA 单子网 PROFINET。BUS 项目使用上传的 CFG 底稿。上传后按 IOSUBSYSTEM 和 IOADDRESS 选择从站母版，沿用 CPU、子网及非目标从站记录，校验 HA PROFINET 的 IM 共用同一子网。模块优先在所选从站中按类型和点数匹配，也可来自同一 I/O 系统同型号、同版本的从站。生成前校验地址范围，复制原参数与子槽并迁移 I/Q 地址。导出前回读检查生成的从站、物理槽位及 I/Q 地址冲突。完整契约见 [STEP 7 CFG 工作流](./STEP%207%20CFG.txt)。
 

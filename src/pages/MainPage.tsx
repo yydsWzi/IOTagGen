@@ -905,6 +905,7 @@ const HelpPage = () => {
                     <ul className="text-gray-400 text-xs space-y-1">
                       <li>• STEP7通讯点表生成仅支持西门子 PLC。选择 400H/STEP7 或 1500H/TIA 模板，再选择一套 PLC 单独导出；1500H 使用 CPU及从站 Sheet，设备 Sheet 沿用统一模板。</li>
                       <li>• 普通设备按 Equipment ID 合并为一个结构体，GE 按每个有效 DO 点位生成结构体；未出现的已支持设备类型仍保留空白模板，模板容量不足时按 DB 号段扩展。</li>
+                      <li>• 主用编号以 CS-GMS-PLC.asc 为准。普通 DET 使用 DB60–99，氧气 DET 从 DB59 向 DB54 扩展。风机、门禁、广播分别使用 DB211、DB212、DB213，扩展共享 DB214–219。</li>
                       <li>• IO 中 Equipment=DET 且 Equipment ID 或 TagName-SCADA 含独立“_O2_”段的设备写入 DET_O2_01；其他 DET 写入 DET01 起始 Sheet。</li>
                       <li>• O2 DET 由名称规则初步识别，生成前会弹窗显示候选总数和来源明细。取消勾选的候选会回到普通 DET 池，确认后继续导出。</li>
                       <li>• PT、HT/TT 以及当前配置为干接点的 VDB、VDP、VMB、VMP 默认合并到 DB171 的 PT_TT Sheet；排序按设备类型配置、盘柜和 IO-List 行顺序。容量不足时分为 VDB/VDP/VMB、VMP、PT/HT/TT 三组，按 PT/TT 预留 DB 连续扩展。</li>
@@ -1041,6 +1042,7 @@ const HelpPage = () => {
                       <li>• 工具会联合分析多条名称推断设备类型和编号宽度，设备编号可以从 001 以外的数字开始</li>
                       <li>• VG/PSG、ACS/MJ、PA/PAS/GB 按同类设备匹配；GE Sheet 支持 GC/GR/BSGS/BSGR/VDB/VMB/VDP/VMP，风机、门禁和广播使用对应中文 Sheet 名</li>
                       <li>• 支持 EMO、EQ/SEI、UVIR、PT/HT/TT、VG/PSG、LAU、FAN/EEF、MJ/ACS、PA/PAS/GB 和 GE</li>
+                      <li>• EQ/SEI 使用 DB131。旧源码或通讯表中的 DB11、DB130 自动按 DB131 处理。工程的 EQ 外层 FC 为 FC131，内部逻辑为 FC130。</li>
                       <li>• 源码及通讯表 D 列必须符合对应设备类型号段。通讯表中号位合法但源码未包含的 DB 会跳过并记录</li>
                       <li>• DET 和 UDT 整块扩展均检查允许号段及连续可用容量，超限中止。确认前须核对目标 CPU 的实际块占用，风机、门禁、广播共享 DB214–219</li>
                     </ul>
