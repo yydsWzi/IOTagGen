@@ -80,7 +80,7 @@ flowchart TD
 | /#plc-table | Step7CommunicationTablePage | 共享 IO 表导入，STEP7通讯点表生成待开发 |
 | /#power-cable | PowerCablePage | 电力拉线表导入/校验/导出 |
 | /#point-check | PointCheckPage | 以设备点位表为基准，先正向核对 IO 并按 Sheet/行记录命中源行，再反向识别 IO 多余项（排除 Panel），同时核对“所属盘柜”与 IO Sheet；非IO基准设备仅用于 PLC 通讯回退匹配，通讯独有项标记为多余。跨表标识符统一执行 `-`/`_` 等价及空白字符清理，盘柜沿用项目标准化规则；结果按阶段使用全宽只读 Handsontable，来源采用 Sheet/J地址或通讯Sheet/结构体名拼接，支持表头筛选、多列排序、区域选择与原生复制 |
-| /#tools | EngineerToolsPage | 工程师小工具（第一行包含通用换算、ASCII码转换和表格共八个等宽工具，第二行依次为410-5H PO计算、InTouch工具和STEP7工具，两行共用八列网格对齐；STEP7工具含DB、FC和自动组态；SIDIR导入阶段将空ConnectionResource归一化为3） |
+| /#tools | EngineerToolsPage | 第一行包含通用换算、寄存器字序核查、ASCII 码转换和表格等九个等宽工具。第二行依次为 410-5H PO计算、InTouch 工具和 STEP7 工具，两行共用九列网格。 |
 | /#help | HelpPage（MainPage 内） | 帮助文档 |
 | /#feedback | FeedbackPage（MainPage 内） | 意见反馈 |
 
@@ -920,11 +920,13 @@ DET/UDT注释写入：
 
 ### 8.14 410-5H PO 资源估算工具
 
-工程师工具导航两行共用 `grid-cols-8`，第一行八个工具等宽，第二行依次为 410-5H PO、InTouch、STEP7。PO 沿用原计算基数及内部组件文件名，仅更正展示名称。
+工程师工具导航两行共用 `grid-cols-9`，第一行九个工具等宽，第二行依次为 410-5H PO、InTouch、STEP7。PO 沿用原计算基数及内部组件文件名，仅更正展示名称。
 
 `AsciiConverter.tsx` 保存当前输入源及原文，派生其他四个字段；`parseAscii` 严格校验完整数位及标准 ASCII 0–127 范围，拒绝 Unicode、非法数位和越界值，空输入清空全部结果。文本空白参与编码；数值空白/逗号/分号作为分隔符，二/八/十六进制输出分别补齐 8/3/2 位，解码保留控制字符。
 
 `RadixConverter.tsx` 的十进制、八进制、十六进制和自定义进制均共享同一个整数值。二进制字段额外提供 8、16、32、64、128、256 位显示宽度，高/低字节在左，以及字节内 bit7→bit0 或 bit0→bit7 顺序。显示位宽是最小宽度，数值超出时保留完整数值所需的字节，不截断；二进制输入先按当前字节及位序还原，再参与数值转换。字节和位序只影响二进制字符串的呈现，不改变整数值。
+
+寄存器字序核查的运算集中在 `src/lib/registerOrder.ts`。输入按地址递增组成字节数组，候选排列保存各解码位置的源字节索引，解码顺序统一从最高有效字节到最低有效字节。反推按同一组索引把期望值的字节放回原位置。浮点使用 IEEE 754，整数比较使用 BigInt。每个样本可按精确整数、带绝对误差的浮点期望值或闭区间比较，全部已填条件同时成立时标为匹配。位图的显示方向与实际逐字节位反转分别设置。
 
 `PO415HCalculator.tsx` 为纯前端计算组件，不修改项目配置或 Excel 文件。计算流程如下：
 

@@ -927,13 +927,15 @@ const HelpPage = () => {
                 <div className="bg-gray-700 rounded-lg p-4 space-y-4">
                   <div>
                     <h4 className="text-sm font-medium text-orange-400 mb-2">功能概述</h4>
-                    <p className="text-gray-300 text-sm">工程师小工具页面使用两行工具标签：第一行提供 8 个通用工具，两行共用八列等宽对齐布局，第二行依次提供 410-5H PO计算、InTouch 和 STEP7 工具：</p>
+                    <p className="text-gray-300 text-sm">工程师小工具使用两行标签，第一行提供 9 个通用工具，第二行依次提供 410-5H PO计算、InTouch 和 STEP7 工具。</p>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• <strong>信号转换</strong>：mA / 模拟量 / 工程量三向实时转换</li>
                       <li>• <strong>压力换算</strong>：12 种压力单位实时换算</li>
                       <li>• <strong>温度换算</strong>：摄氏度/华氏度/开尔文/兰氏度换算</li>
                       <li>• <strong>数据大小</strong>：Bit/Byte/KB/MB/GB/TB/PB 多单位实时换算</li>
                       <li>• <strong>进制换算</strong>：2/8/10/16/32 进制及 2-36 任意自定义进制换算；二进制支持寄存器位宽、字节顺序和字节内位序</li>
+                      <li>• <strong>寄存器字序核查</strong>支持 32 位和 64 位有符号整数、无符号整数及浮点数。按地址递增粘贴原始值，比较常用字序和字内字节交换。填写期望值或范围可同时核对多个样本，也可以仅凭期望值反推出各排列应读到的寄存器。</li>
+                      <li>• 在候选表中选择一项可追溯每个字节的源地址、查看位图并复制转换规则。高级排列支持所有 24 种四寄存器字序、手动排列字节和实际位反转。位显示顺序只影响位图。</li>
                       <li>• <strong>ASCII 码转换</strong>：编辑文本或十进制、十六进制、二进制、八进制数值即可双向实时转换；每项对应一个字符，使用空格、换行、逗号或分号分隔。仅支持标准 ASCII 0–127，不支持中文；控制字符保留但可能不可见，非法输入时其他结果清空，避免误用旧值</li>
                       <li>• <strong>CRC16校验</strong>：Modbus CRC16 校验码计算</li>
                       <li>• <strong>表格工具</strong>：行合并表格生成器 + 后缀公式生成器</li>

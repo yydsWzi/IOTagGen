@@ -18,7 +18,7 @@
 
 ## Git 与版本号
 
-源码在同一个公开 GitHub 仓库维护，Windows EXE 附在 GitHub Releases，网站可以直接链接到发布页。用 Git 提交保留修改历史，用 `vX.Y.Z` 标签标记构建所用的提交，用 [CHANGELOG.md](../CHANGELOG.md) 写用户可见的变更。
+源码发布使用 GitHub（`origin`）和国内镜像 Gitee（`gitee`）。两个仓库的 `main` 和版本标签同步至同一发布提交。Windows EXE 随版本发布，更新日志记在 [CHANGELOG.md](../CHANGELOG.md)。
 
 - **补丁版本**（如 `1.7.1`）用于兼容现有配置和模板的修复。
 - **次版本**（如 `1.8.0`）用于兼容的新功能。
@@ -32,10 +32,22 @@
 2. 审核对外产物。Electron 打包使用应用代码和构建后的渲染资源。工程样表保存在本地 `模板文件/`，如有需要对外提供的样表，先脱敏再单独发布。Web 构建当前产出隐藏的 source map，上传静态站时检查发布文件清单。项目中的 Handsontable 使用非商业和评估密钥，公开分发前应核对重分发和使用场景的适用授权。
 3. 在发布提交中同步 `package.json`、`package-lock.json` 及更新日志。执行 `npm.cmd run check` 与 `npm.cmd run build`；提供 Windows 版时再执行 `npm.cmd run electron:build`，核对安装版和便携版的实际文件名与版本，并用脱敏样表验证发布产物。
 4. 在经过验证的构建提交上创建对应版本的注释标签，推送 `main` 与该标签。在 GitHub Releases 选择已推送的标签，上传同一构建的安装版与便携版 EXE，将该版本的更新摘要填入发布说明。核对附件 SHA-256 和公开下载入口，发布成功后在 `CHANGELOG.md` 记录实际发布日期和 Release 链接。
+5. 向 Gitee 推送同一个 `main` 和版本标签。通过 `git ls-remote` 核对两个远程的分支提交和标签目标。国内下载使用 Gitee 对应版本的发布页，上传同一构建的带版本号安装包和便携版，核对下载链接和 SHA-256，并在更新日志记录 Gitee 发布链接。
 
 公开打包前，对 Vite 产物中的两份 STEP7 通讯点表模板副本执行 `node scripts/sanitize-step7-release-templates.cjs <渲染产物目录>`。脚本清理旧工程工作簿外链和文档属性，并核对工作表、公式及样式资源。
 
 平时将用户可感知的变化写入更新日志的「未发布」区，按需使用「新增」「改进」「修复」「兼容性」。发布时将对应条目移到版本标题下，网站只摘取与用户操作相关的内容。
+
+### Gitee 首次接入
+
+国内镜像为 [Dreamslu/IOTagGen](https://gitee.com/Dreamslu/IOTagGen)。首次接入已在 Gitee 从 GitHub 导入 `main` 和正式标签。本地新检出可用以下命令配置独立远程并核对版本引用。命令行推送使用本机的 Gitee Git 凭据，浏览器登录用于网页发布。开发中的改动随下一次正式发布同步。
+
+```powershell
+git remote add gitee https://gitee.com/Dreamslu/IOTagGen.git
+git ls-remote gitee refs/heads/main refs/tags/v1.10.1 'refs/tags/v1.10.1^{}'
+```
+
+后续发布时，使用 `git push gitee main` 同步主分支，再用 `git push gitee <版本标签>` 推送当次标签。如果两个平台中的一次推送失败，核对成功一侧的分支和标签，再对失败的一侧补推同一个版本。
 
 ## 本地 EXE 路径
 
@@ -52,3 +64,5 @@ v1.9.1 的正式产物位于 `dist/release-v1.9.1/windows/`。其中 `PLC IO工�
 v1.10.0 的正式产物位于 `dist/electron/`。其中 `PLC IO工具 1.10.0.exe` 是上传到 GitHub Release 的版本化便携版，`PLC IO工具 Setup 1.10.0.exe` 是安装版。每次本地构建还会额外生成固定名称的 `PLC IO工具.exe`，供桌面快捷方式长期指向。固定名称文件不上传到 GitHub Release。
 
 v1.10.1 的正式产物位于 `dist/release-v1.10.1/publish/`。`PLC IO工具 1.10.1.exe` 是可直接运行的便携版，`PLC IO工具 Setup 1.10.1.exe` 是安装版。本地固定名称便携版位于 `dist/electron/PLC IO工具.exe`。
+
+v1.11.0 的正式产物位于 `dist/release-v1.11.0/publish/`。`PLC IO工具 1.11.0.exe` 是可直接运行的便携版，`PLC IO工具 Setup 1.11.0.exe` 是安装版。固定名称的本地便携版不上传至 GitHub 或 Gitee。

@@ -6,11 +6,12 @@
 
 import { useState, useMemo, useCallback } from 'react';
 import { SessionPanel } from '../components/SessionPanel';
-import { Wrench, HardDrive, Zap, ArrowRight, ShieldCheck, Gauge, Thermometer, Table, Cpu, Binary, MonitorCog, Calculator } from 'lucide-react';
+import { Wrench, HardDrive, Zap, ArrowRight, ShieldCheck, Gauge, Thermometer, Table, Cpu, Binary, ArrowLeftRight, MonitorCog, Calculator } from 'lucide-react';
 import { ModbusCRC16 } from '../components/tools/ModbusCRC16';
 import { PressureConverter } from '../components/tools/PressureConverter';
 import { TemperatureConverter } from '../components/tools/TemperatureConverter';
 import { RadixConverter } from '../components/tools/RadixConverter';
+import { RegisterOrderTool } from '../components/tools/RegisterOrderTool';
 import { AsciiConverter } from '../components/tools/AsciiConverter';
 import { TableToolGroup } from '../components/tools/TableToolGroup';
 import { Step7BlockTool } from '../components/tools/Step7BlockTool';
@@ -444,7 +445,7 @@ const SignalConverter: React.FC = () => {
 
 // ─── 页面主组件 ─────────────────────────────────────────────
 
-type ToolId = 'signal' | 'pressure' | 'temperature' | 'data-size' | 'radix' | 'ascii' | 'modbus-crc' | 'table-tools' | 'po-410h' | 'intouch-tools' | 'step7-block';
+type ToolId = 'signal' | 'pressure' | 'temperature' | 'data-size' | 'radix' | 'register-order' | 'ascii' | 'modbus-crc' | 'table-tools' | 'po-410h' | 'intouch-tools' | 'step7-block';
 
 interface ToolTab {
   id: ToolId;
@@ -458,6 +459,7 @@ const PRIMARY_TOOL_TABS: ToolTab[] = [
   { id: 'temperature', icon: Thermometer, label: '温度换算' },
   { id: 'data-size', icon: HardDrive, label: '数据大小' },
   { id: 'radix', icon: Binary, label: '进制换算' },
+  { id: 'register-order', icon: ArrowLeftRight, label: '寄存器字序核查' },
   { id: 'ascii', icon: Binary, label: 'ASCII 码转换' },
   { id: 'modbus-crc', icon: ShieldCheck, label: 'CRC16校验' },
   { id: 'table-tools', icon: Table, label: '表格工具' },
@@ -480,6 +482,8 @@ export const EngineerToolsPage = () => {
         return <DataSizeConverter />;
       case 'radix':
         return <RadixConverter />;
+      case 'register-order':
+        return <RegisterOrderTool />;
       case 'ascii':
         return <AsciiConverter />;
       case 'signal':
@@ -517,7 +521,7 @@ export const EngineerToolsPage = () => {
       </div>
 
       {/* 工具导航第一行 */}
-      <div className="grid grid-cols-8 gap-1 bg-gray-800 rounded-xl p-1.5 border border-gray-700">
+      <div className="grid grid-cols-9 gap-1 bg-gray-800 rounded-xl p-1.5 border border-gray-700">
         {PRIMARY_TOOL_TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTool === tab.id;
@@ -539,7 +543,7 @@ export const EngineerToolsPage = () => {
       </div>
 
       {/* 工具导航第二行 */}
-      <div className="grid grid-cols-8 gap-1 bg-gray-800 rounded-xl p-1.5 border border-gray-700">
+      <div className="grid grid-cols-9 gap-1 bg-gray-800 rounded-xl p-1.5 border border-gray-700">
         {SECONDARY_TOOL_TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTool === tab.id;
