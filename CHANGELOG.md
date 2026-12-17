@@ -2,7 +2,9 @@
 
 ## 未发布
 
-## v1.11.1
+## v1.11.1（2026-12-17）
+
+提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.11.1) · [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.11.1)
 
 - 修复顶部“导入配置”按钮点击后无法打开 JSON 文件选择框的问题。
 
