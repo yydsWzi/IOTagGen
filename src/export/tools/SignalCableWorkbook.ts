@@ -69,7 +69,7 @@ const sampleGroups: Record<string, string> = {
 };
 export const signalSampleGroup = (type: string) => Object.prototype.hasOwnProperty.call(sampleGroups, type.toUpperCase())
   ? sampleGroups[type.toUpperCase()] : type;
-const sampleKey = ({ type, presetName }: SignalCableDevice) => JSON.stringify([type, presetName]);
+const sampleKey = ({ type, presetName, remarkKey }: SignalCableDevice) => JSON.stringify([type, presetName, remarkKey]);
 const byType = (devices: SignalCableDevice[]) => {
   const samples = new Map<string, SignalCableDevice>();
   for (const device of devices) {

@@ -242,6 +242,7 @@ const HelpPage = () => {
             <div className="space-y-8">
               <section id="quick-start">
                 <h3 className="text-xl font-semibold text-white mb-4">快速开始</h3>
+                <p className="mb-4 text-gray-300">桌面版标题栏移出屏幕时，按 Alt + Tab 选中本程序，再按 Ctrl + Alt + Home，或选择「视图 → 复位窗口页面」。窗口会回到主屏居中，页面缩放恢复为 100%，当前内容保留。</p>
                 <ol className="text-gray-300 space-y-2 list-decimal list-inside">
                   <li>选择PLC类型（西门子或AB）</li>
                   <li>选择对应的从站类型（西门子：ET200SP/ET200SP HA/ET200M；AB：1756/1794）</li>
@@ -658,7 +659,8 @@ const HelpPage = () => {
                   <div>
                     <h4 className="text-sm font-medium text-orange-400 mb-2">功能说明</h4>
                     <p className="text-gray-300 text-sm">导入 IO 详情表后，先导出设备样表。修订并回导样表后，即可按盘柜导出成品。</p>
-                    <p className="text-gray-400 text-xs mt-2">同组设备共用样表 Sheet，每种设备类型和备注指定的预设各占独立行区块。可修订 E、G、H、I、K、L 列，终点接线可留空。保留样表 Sheet 名、表头和行顺序。样表 B 列从各设备的 F 列提取盘柜编号，成品从 A1 标题提取。底座直连的每个 DO 默认使用第 1 组触点。</p>
+                    <p className="text-gray-300 text-sm mt-2">备注改变点位时，先在「确认备注设备线型」中核对各组。多组默认折叠，可直接修改线型、勾选「确认本组」。点击备注展开明细、查看错误或采用建议，也可全部展开或折叠。LAU 附属测试按钮无需另配。可用「修改备注设备线型」重新配置，修改后请重新导出样表。</p>
+                    <p className="text-gray-400 text-xs mt-2">同组设备共用样表 Sheet，设备类型、预设及不同备注接线组各占独立行区块。可修订 E、G、H、I、K、L 列，终点接线可留空。保留样表 Sheet 名、表头和行顺序。样表 B 列从各设备的 F 列提取盘柜编号，成品从 A1 标题提取。底座直连的每个 DO 默认使用第 1 组触点。</p>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• 设备接线配置：宽屏显示在左侧，窄屏显示在导入区上方。按点位预设计算最小需求芯数，支持编辑实际使用线型。</li>
                       <li>• IO详情表导入：导入IO表生成的Excel，提取设备IO信息</li>
@@ -688,7 +690,7 @@ const HelpPage = () => {
                       <li>KVVR 为非屏蔽线，KVVRP 为屏蔽线。例如 KVVRP 2*1mm² 表示两芯、每芯 1 mm²。</li>
                       <li>全局线径默认 1 mm²。应用新值时，替换设备中等于原全局值的线径，其他线径保留。</li>
                       <li>在设备行设置中分别勾选 DI 和 DO 公共端。EMO 禁用公共端，VDB、VDP、VMB 默认启用 DI、关闭 DO。普通 DO 共用公共端时，备注列列出柜内短接点。报警灯直连底座时，供电备注引用各继电器 COM。</li>
-                      <li>普通 AI 默认接 24V、+、−。手填线型满足各点最小芯数后，余芯按 IO 顺序分配给普通 AI 的 0V。设备行设置中可逐点勾选「两线制变送器」，使用两芯屏蔽线接 24V、+。SEI（EQ）、VDB、VMB、VDP 的 AI 固定用两芯屏蔽线接 +、−。SEI 由 X10 / X11 独立供电。VDB、VMB、VDP 无需 24V / 0V 接线。</li>
+                      <li>普通 AI 默认勾选「独立 0V」，按四芯接 24V、+、−、0V。逐点取消后按三芯接 24V、+、−。余芯不自动补位。改选「两线制变送器」会取消独立 0V，使用两芯屏蔽线接 24V、+。SEI（EQ）、VDB、VMB、VDP 的 AI 固定用两芯屏蔽线接 +、−。SEI 由 X10 / X11 独立供电。VDB、VMB、VDP 无需 24V / 0V 接线。</li>
                       <li>点击全局线径旁的「DO 接线设置」打开弹窗。默认使用外引端子排。继电器底座可切换单组或双组，直接点击图中的 COM、NC、NO 编号编辑。图中 COM 接通 NC，表示线圈未励磁。</li>
                       <li>在 DO 接线和设备接线弹窗中，直接点击下拉框切换配置，或按 Tab 聚焦后用方向键选择。</li>
                       <li>纯 DI/DO 用 KVVR，AI、AO 信号用 KVVRP，多支 PT 可合用一根多芯屏蔽线。芯数按实际需求计算。</li>

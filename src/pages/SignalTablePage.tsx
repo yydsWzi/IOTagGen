@@ -13,7 +13,8 @@ import { useSharedIO } from '../contexts/SharedIOContext';
 import { useConfigStore } from '../store/configStore';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../components/BusyInteractionGuard';
 import { DetailedLogLink } from '../components/tools/Step7DetailedLog';
-import { planSignalCables } from '../export/tools/SignalCablePlan';
+import { planSignalCables, type RemarkCables } from '../export/tools/SignalCablePlan';
+import { RemarkCableDialog, type RemarkCableRequest } from '../components/RemarkCableDialog';
 import { buildSignalSample, buildSignalWorkbooks, getSignalCableFilename, readSignalSample, writeSignalWorkbook } from '../export/tools/SignalCableWorkbook';
 import { readDetectorPanelTable, type DetectorPanelTable } from '../export/tools/DetectorPanelTable';
 import { createToolLog, downloadFile, isElectron, showSaveDialog, writeFile, type DetectorLogReference } from '../lib/electronExport';
@@ -27,6 +28,9 @@ export const SignalTablePage: React.FC = () => {
   const importedDetails = source?.details ?? [];
   const [isGenerating, setIsGenerating] = useState(false);
   const [settings, setSettings] = useState<WiringSettings | null>(null);
+  const [confirmed, setConfirmed] = useState<RemarkCables>(new Map());
+  const [review, setReview] = useState<RemarkCableRequest | null>(null);
+  const pending = useRef<RemarkCableRequest | null>(null);
   const [sample, setSample] = useState<{ name: string; workbook: XLSX.WorkBook } | null>(null);
   const [detectorPanel, setDetectorPanel] = useState<{ name: string; table: DetectorPanelTable } | null>(null);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
@@ -42,7 +46,13 @@ export const SignalTablePage: React.FC = () => {
 
   useEffect(() => {
     setSample(null);
-  }, [detOptions?.useDetectorPanel, detOptions?.separateCrackerPower, detectorPanel]);
+  }, [detectorPanel, skipped]);
+
+  useEffect(() => {
+    setConfirmed(new Map());
+    setSample(null);
+    return () => pending.current?.finish(null);
+  }, [source, settings, deviceTypes]);
 
   useEffect(() => {
     setSkipped(new Set());
@@ -53,6 +63,31 @@ export const SignalTablePage: React.FC = () => {
     setResult('');
   }, [source]);
 
+  const preparePlan = async (edit = false) => {
+    if (!settings) throw new Error('接线配置尚未加载。');
+    const invalid = wiringPanel.current?.querySelector('[data-invalid-signal-cable]');
+    if (invalid) throw new Error(`${invalid.getAttribute('aria-label')}格式有误，请修正后再导出。`);
+    const planWith = (cables: RemarkCables) =>
+      planSignalCables(importedDetails, deviceTypes, settings, skipped, detectorPanel?.table, cables);
+    const plan = planWith(confirmed);
+    const groups = [...plan.remarkGroups.values()];
+    if (!groups.length || (!edit && groups.every(group => confirmed.has(group.key)))) return plan;
+    const cables = await new Promise<RemarkCables | null>(resolve => {
+      const request: RemarkCableRequest = { groups, confirmed, finish: result => {
+        pending.current = null;
+        setReview(null);
+        resolve(result);
+      } };
+      pending.current = request;
+      setReview(request);
+    });
+    if (!cables) return null;
+    setConfirmed(cables);
+    if (edit) setSample(null);
+    await waitForBusyGuardPaint();
+    return planWith(cables);
+  };
+
   const run = async (operation: string, sampleName: string | undefined, task: (recordPlan: (plan: SignalPlan) => void) => Promise<string>) => {
     if (isGenerating) return;
     setIsGenerating(true);
@@ -62,12 +97,16 @@ export const SignalTablePage: React.FC = () => {
     const timestamp = new Date();
     let details: SignalReport = { issues: [], warnings: [], conflicts: [] };
     let passed: number | undefined;
+    let remarkLines: string[] = [];
     let outcome: string;
     try {
       await waitForBusyGuardPaint();
-      outcome = await task(({ issues, warnings, conflicts, devices }) => {
+      outcome = await task(({ issues, warnings, conflicts, devices, remarkGroups }) => {
         details = { issues, warnings, conflicts };
         passed = devices.length;
+        const lines = new Map(devices.map(device => [device.remarkKey, device.cable]));
+        remarkLines = [...remarkGroups.values()].map(group =>
+          `[备注线型] ${group.effective.name} · ${group.remark} · ${lines.get(group.key) ?? '未通过'} · ${group.ids.join('、')}`);
       });
     } catch (error) {
       outcome = '失败';
@@ -93,6 +132,7 @@ export const SignalTablePage: React.FC = () => {
         ]),
         ...details.conflicts.flatMap(({ id, sources }) => ['', `[跨盘柜] ${id}`, ...sources.map(row => `  ${row}`)]),
         ...details.warnings.map(warning => `[警告] ${warning}`),
+        ...remarkLines,
       ].join('\r\n');
       setLog(await createToolLog('signal-cable', content));
     } catch (error) {
@@ -105,9 +145,8 @@ export const SignalTablePage: React.FC = () => {
   const generate = (final: boolean) => run(final ? '导出信号拉线表' : '导出设备样表', final ? sample?.name : undefined, async recordPlan => {
     if (!source || !settings || !importedDetails.length) throw new Error('请先导入 IO 详情表。');
     if (final && !sample) throw new Error('请先导入修订样表。');
-    const invalid = wiringPanel.current?.querySelector('[data-invalid-signal-cable]');
-    if (invalid) throw new Error(`${invalid.getAttribute('aria-label')}格式有误，请修正后再导出。`);
-    const plan = planSignalCables(importedDetails, deviceTypes, settings, skipped, detectorPanel?.table);
+    const plan = await preparePlan();
+    if (!plan) return '已取消备注线型配置';
     recordPlan(plan);
     const { devices, issues, conflicts } = plan;
     if (issues.length || conflicts.length) return '校验未通过';
@@ -151,7 +190,8 @@ export const SignalTablePage: React.FC = () => {
 
   return (
     <div className="p-4 h-full overflow-auto">
-      <BusyInteractionGuard active={isGenerating} />
+      <BusyInteractionGuard active={isGenerating && !review} />
+      {review && <RemarkCableDialog {...review} />}
       <div className="mb-4 flex items-center gap-2">
         <FileSpreadsheet className="w-5 h-5 text-orange-500" />
         <h2 className="text-white font-bold text-lg">信号拉线表</h2>
@@ -238,6 +278,14 @@ export const SignalTablePage: React.FC = () => {
                   }} />
                   {detectorPanel && <p className="break-all text-green-300">已载入 {detectorPanel.name}</p>}
                 </>}
+                {confirmed.size > 0 && <button className={button} disabled={isGenerating} onClick={() => {
+                  void run('修改备注设备线型', undefined, async recordPlan => {
+                    const plan = await preparePlan(true);
+                    if (!plan) return '已取消';
+                    recordPlan(plan);
+                    return plan.issues.length || plan.conflicts.length ? '校验未通过' : '已确认，请重新导出设备样表';
+                  });
+                }}>修改备注设备线型（{confirmed.size} 组）</button>}
                 <button className={button} disabled={!hasImportData || !settings || isGenerating} onClick={() => void generate(false)}>
                   <Download size={16} />导出设备样表
                 </button>
@@ -252,7 +300,8 @@ export const SignalTablePage: React.FC = () => {
                   void run('导入修订样表', file.name, async recordPlan => {
                     if (!settings) throw new Error('接线配置尚未加载。');
                     const workbook = readSignalSample(await file.arrayBuffer());
-                    const plan = planSignalCables(importedDetails, deviceTypes, settings, skipped, detectorPanel?.table);
+                    const plan = await preparePlan();
+                    if (!plan) return '已取消备注线型配置';
                     recordPlan(plan);
                     const { devices, issues, conflicts } = plan;
                     if (issues.length || conflicts.length) return '校验未通过';

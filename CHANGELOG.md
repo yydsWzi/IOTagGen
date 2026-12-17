@@ -2,6 +2,14 @@
 
 ## 未发布
 
+## v1.12.0（2026-12-17）
+
+提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.12.0) · [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.12.0)
+
+- 信号拉线表的普通 AI 默认勾选独立 0V 使用四芯，逐点取消后使用三芯；独立 0V 和两线制互斥，手填线型余芯不再自动补位。
+- 备注改变有效设备点位时，按备注和点位分组确认线型，支持继承原配置、手动拼缆、建议线型及分组折叠。LAU 附属测试按钮无需单独配置。
+- 桌面版增加窗口复位菜单和快捷键，可恢复窗口位置、尺寸和页面缩放。
+
 ## v1.11.1（2026-12-17）
 
 提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.11.1) · [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.11.1)

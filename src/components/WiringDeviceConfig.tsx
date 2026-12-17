@@ -535,12 +535,16 @@ export const WiringDeviceConfigPanel: React.FC<{
                   {selectedSizing.vmpOnlyPT ? ' 固定使用三芯屏蔽线（24V / + / −）' : ' 固定使用两芯屏蔽线（+ / −）'}
                   {selectedName === 'SEI' && '，设备由 X10 / X11 独立供电'}
                 </p>
-              ) : <label key={`${suffix}-${index}`} className="flex w-fit items-center gap-2">
-                <input type="checkbox" checked={mode === 'loop'} onChange={event => updateOptions(selectedName, {
-                  analog: { ...selectedOptions.analog, [suffix]: event.target.checked ? 'loop' : 'powered' },
-                })} />
-                AI {suffix} 两线制变送器（24V / +）
-              </label>
+              ) : <div key={`${suffix}-${index}`} className="space-y-2">
+                {(['four-wire', 'loop'] as const).map(choice => (
+                  <label key={choice} className="flex w-fit items-center gap-2">
+                    <input type="checkbox" checked={mode === choice} onChange={event => updateOptions(selectedName, {
+                      analog: { ...selectedOptions.analog, [suffix]: event.target.checked ? choice : 'powered' },
+                    })} />
+                    AI {suffix} {ANALOG_WIRING[choice].label}
+                  </label>
+                ))}
+              </div>
             ))}
             <p>{selectedSizing?.wireType ? `按当前配置计算：${selectedSizing.wireType}`
               : !selectedDevice || selectedDevice.isCustom ? '请在 IO 详情表的设备类型配置中补充实际点位。' : '无需信号线。'}</p>

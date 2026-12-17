@@ -8,6 +8,7 @@ import { applyDevicePreset, resolveDevicePresetRemark } from './DevicePresetRema
 import { detectorCrackerId, detectorPanelKey, type DetectorPanelTable } from './DetectorPanelTable';
 import {
   calculateSignalCable, defaultSignalCableOptions, formatSignalCable, normalizeSignalCableOptions, parseSignalCable,
+  type SignalCableOptions, type SignalCableSegment,
 } from './SignalCableSizing';
 
 interface Core {
@@ -27,6 +28,7 @@ export interface SignalCableDevice {
   id: string;
   type: string;
   presetName?: string;
+  remarkKey?: string;
   cabinet: string;
   prefix: string;
   cable: string;
@@ -38,6 +40,18 @@ export interface SignalCableDevice {
 const nameKey = (value: string) => value.trim().replace(/\s+/g, '').replace(/-/g, '_').toUpperCase();
 const source = (point: ImportedIODetail) => `${point.sheetName} 第 ${point.row} 行`;
 const typeKey = (type: string, suffix: string) => `${type}:${nameKey(suffix)}`;
+
+export interface RemarkCableGroup {
+  key: string;
+  remark: string;
+  ids: string[];
+  effective: DeviceTypeConfig;
+  inherited: SignalCableOptions;
+  original: ReturnType<typeof calculateSignalCable>;
+  sizing: ReturnType<typeof calculateSignalCable>;
+}
+
+export type RemarkCables = ReadonlyMap<string, SignalCableSegment[]>;
 
 function getExpectedPoints(id: string, definition: DeviceTypeConfig, group: ImportedIODetail[], basePoints: ReturnType<typeof generateDevicePoints>) {
   if (!DeviceInfoImporter.isValveDeviceType(definition.name)) return [...basePoints];
@@ -81,7 +95,9 @@ export function planSignalCables(
   settings: WiringSettings,
   skipped: ReadonlySet<string>,
   detectorPanel?: DetectorPanelTable,
+  confirmed?: RemarkCables,
 ) {
+  const remarkGroups = new Map<string, RemarkCableGroup>();
   const groups = new Map<string, ImportedIODetail[]>();
   const issues = new Map<string, Array<{ id: string; sources: string[]; message: string }>>();
   const addIssue = (type: string, id: string, sources: string[], message: string) => {
@@ -183,7 +199,7 @@ export function planSignalCables(
       const name = definition.name;
       const savedKey = Object.prototype.hasOwnProperty.call(settings.options, name) ? name
         : Object.keys(settings.options).find(option => normalizeDeviceTypeName(resolve(option)?.name ?? option) === normalizeDeviceTypeName(name));
-      const options = normalizeSignalCableOptions(name,
+      let options = normalizeSignalCableOptions(name,
         (savedKey ? settings.options[savedKey] : undefined) ?? defaultSignalCableOptions(name, settings.section));
       if (name === 'DET' && options.useDetectorPanel && !detectorPanel) {
         throw new Error('请先导入侦测器面板详细表。');
@@ -199,6 +215,29 @@ export function planSignalCables(
       const effective = { ...config, customPoints: actual.map(({ point, suffix }) => ({
         tagName: suffix.replace(/^_/, ''), ioType: point.ioType, comment: '',
       })) };
+      let remarkKey: string | undefined;
+      if (!parent && name !== 'TEST' && group.some(point => point.remark.trim())) {
+        const count = group.map(point => parseValveCountRemark(point.remark)).find(Boolean);
+        const remark = [preset?.name, count && `${count.inputValves}进${count.outputValves}出`,
+          group.some(point => hasExpansionValveRemark(point.remark)) && '带扩充口气动阀'].filter(Boolean).join('、');
+        // 不按设备编号、IO 顺序或备注中的说明文字拆组。单纯取消点位也不触发备注配置。
+        const signature = (list: typeof expected) => JSON.stringify(list.map(point =>
+          typeKey(point.ioType, point.tagName.slice(id.length))).sort());
+        if (remark && signature(expected) !== signature(preset ? generateDevicePoints(id, definition) : basePoints)) {
+          remarkKey = JSON.stringify([name, remark, actual.map(({ point, suffix }) => typeKey(point.ioType, suffix)).sort()]);
+          let entry = remarkGroups.get(remarkKey);
+          if (!entry) {
+            entry = { key: remarkKey, remark, ids: [], effective, inherited: options,
+              original: calculateSignalCable(definition, options),
+              sizing: calculateSignalCable(effective, { ...options, usedCable: undefined }) };
+            remarkGroups.set(remarkKey, entry);
+          }
+          entry.ids.push(id);
+          const cable = confirmed?.get(remarkKey);
+          if (confirmed && !cable) continue;
+          if (cable) options = { ...options, usedCable: cable };
+        }
+      }
       const sizing = calculateSignalCable(effective, options);
       if (sizing.vmpOnlyPT && sizing.cableError) throw new Error(sizing.cableError);
       const segments = options.usedCable ?? parseSignalCable(sizing.wireType);
@@ -259,7 +298,7 @@ export function planSignalCables(
         }
       }
 
-      const buildCores = (diCommon: boolean, doCommon: boolean, extraAiCores = 0) => {
+      const buildCores = (diCommon: boolean, doCommon: boolean) => {
         const cores: Core[] = [];
         const lastDI = [...actual].reverse().find(({ point }) => point.ioType === 'DI')?.point;
         const lastDO = [...actual].reverse().find(({ point }) => point.ioType === 'DO')?.point;
@@ -304,14 +343,13 @@ export function planSignalCables(
           } else {
             const mode = point.ioType === 'AO' ? 'signal'
               : sizing.analogInputs.find(input => nameKey(input.suffix) === nameKey(suffix.slice(1)))?.mode ?? 'powered';
-            const roles = { signal: ['+', '-'], powered: ['24V', '+', '-'], loop: ['24V', '+'] }[mode];
-            const splitSupply = !sizing.vmpOnlyPT && mode === 'powered' && segments.some(segment => segment.type === 'KVVR');
+            const roles = {
+              signal: ['+', '-'], powered: ['24V', '+', '-'], 'four-wire': ['24V', '+', '-', '0V'], loop: ['24V', '+'],
+            }[mode];
+            const splitSupply = !sizing.vmpOnlyPT && (mode === 'powered' || mode === 'four-wire')
+              && segments.some(segment => segment.type === 'KVVR');
             for (const role of roles) {
               add(role, `${base} ${role}`, !splitSupply || role === '+' || role === '-');
-            }
-            if (mode === 'powered' && extraAiCores > 0) {
-              add('0V', `${base} 0V`);
-              extraAiCores--;
             }
           }
         }
@@ -340,9 +378,6 @@ export function planSignalCables(
         cores = buildCores(diCommon, doCommon);
       }
       if (!fits(cores)) throw new Error(`线型 ${formatSignalCable(segments)} 无法容纳实际线芯，请单独核对该设备，计算规格为 ${sizing.wireType}。`);
-      if (options.usedCable && !isLau && !sizing.vmpOnlyPT && capacity > cores.length) {
-        cores = buildCores(diCommon, doCommon, capacity - cores.length);
-      }
 
       const remaining = segments.map(segment => segment.cores);
       const ptSegment = sizing.vmpOnlyPT ? segments.findIndex(segment => segment.type === 'KVVRP' && segment.cores >= 3) : -1;
@@ -366,7 +401,7 @@ export function planSignalCables(
         return { ...core, number, segment };
       });
       const cableId = parent ? `${id}_TEST` : id;
-      devices.push({ id: cableId, type: name, presetName: parent ? undefined : preset?.name, cabinet, prefix: prefix.padStart(2, '0'), cable: formatSignalCable(segments), segments, panelDestination,
+      devices.push({ id: cableId, type: name, presetName: parent ? undefined : preset?.name, remarkKey, cabinet, prefix: prefix.padStart(2, '0'), cable: formatSignalCable(segments), segments, panelDestination,
         cores: planned.sort((a, b) => a.segment - b.segment).map(core => ({
           ...core,
           suffix: parent ? '' : core.suffix,
@@ -392,5 +427,5 @@ export function planSignalCables(
       addIssue(definition?.name ?? (main.equipmentType || '未填写设备类型'), id, sources, String(error instanceof Error ? error.message : error));
     }
   }
-  return { devices, issues: [...issues].map(([type, entries]) => ({ type, entries })), warnings, conflicts };
+  return { devices, remarkGroups, issues: [...issues].map(([type, entries]) => ({ type, entries })), warnings, conflicts };
 }

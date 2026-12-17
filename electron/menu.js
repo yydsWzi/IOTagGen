@@ -2,7 +2,7 @@ const { Menu, BrowserWindow, app, shell } = require('electron');
 
 const isMac = process.platform === 'darwin';
 
-function buildMenu(mainWindow) {
+function buildMenu(mainWindow, resetWindow) {
   const template = [
     ...(isMac ? [{ role: 'appMenu' }] : []),
     {
@@ -36,6 +36,11 @@ function buildMenu(mainWindow) {
         { role: 'forceReload', label: '强制重新加载' },
         { role: 'toggleDevTools', label: '开发者工具' },
         { type: 'separator' },
+        {
+          label: '复位窗口页面',
+          accelerator: 'CmdOrCtrl+Alt+Home',
+          click: () => resetWindow(mainWindow),
+        },
         { role: 'resetZoom', label: '重置缩放' },
         { role: 'zoomIn', label: '放大' },
         { role: 'zoomOut', label: '缩小' },
@@ -83,8 +88,8 @@ function buildMenu(mainWindow) {
   return Menu.buildFromTemplate(template);
 }
 
-function setMenu(mainWindow) {
-  Menu.setApplicationMenu(buildMenu(mainWindow));
+function setMenu(mainWindow, resetWindow) {
+  Menu.setApplicationMenu(buildMenu(mainWindow, resetWindow));
 }
 
 module.exports = { setMenu };

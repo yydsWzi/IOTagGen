@@ -6,21 +6,44 @@ const fs = require('fs');
 let mainWindow;
 const WINDOW_STATE_FILE = 'window-state.json';
 
+function defaultBounds() {
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(1200, Math.max(1, area.width - 32));
+  const height = Math.min(800, Math.max(1, area.height - 32));
+  return {
+    x: area.x + Math.floor((area.width - width) / 2),
+    y: area.y + Math.floor((area.height - height) / 2),
+    width, height,
+  };
+}
+
+function resetWindow(window) {
+  if (window.isDestroyed()) return;
+  if (window.isFullScreen()) {
+    window.once('leave-full-screen', () => resetWindow(window));
+    window.setFullScreen(false);
+    return;
+  }
+  if (window.isMinimized()) window.restore();
+  if (window.isMaximized()) window.unmaximize();
+  window.setBounds(defaultBounds());
+  window.webContents.setZoomFactor(1);
+  window.focus();
+  saveWindowState(window);
+}
+
 function getWindowState() {
   try {
     const statePath = path.join(app.getPath('userData'), WINDOW_STATE_FILE);
     const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-    if (Number.isFinite(state.width) && Number.isFinite(state.height)) {
-      const displays = screen.getAllDisplays();
-      const visible = displays.some(({ workArea }) =>
-        state.x < workArea.x + workArea.width
-        && state.x + state.width > workArea.x
-        && state.y < workArea.y + workArea.height
-        && state.y + state.height > workArea.y,
-      );
-      if (visible) return state;
-      return { width: state.width, height: state.height, maximized: state.maximized };
-    }
+    // 仅有正文可见时，用户仍无法拖动标题栏或操作窗口按钮。
+    const visible = [state.x, state.y, state.width, state.height].every(Number.isInteger)
+      && state.width > 0 && state.height > 0
+      && screen.getAllDisplays().some(({ workArea }) =>
+        state.x >= workArea.x && state.y >= workArea.y
+        && state.x + state.width <= workArea.x + workArea.width
+        && state.y + state.height <= workArea.y + workArea.height);
+    return visible ? state : { ...defaultBounds(), maximized: state.maximized === true };
   } catch {
     // The first launch has no saved state.
   }
@@ -38,10 +61,9 @@ function saveWindowState(window) {
 
 function createWindow() {
   const savedState = getWindowState();
+  const { x, y, width, height } = savedState ?? defaultBounds();
   mainWindow = new BrowserWindow({
-    width: savedState?.width || 1200,
-    height: savedState?.height || 800,
-    ...(savedState ? { x: savedState.x, y: savedState.y } : {}),
+    x, y, width, height,
     icon: path.join(__dirname, '../build', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -55,7 +77,7 @@ function createWindow() {
   mainWindow.on('close', () => saveWindowState(mainWindow));
 
   // 设置中文菜单
-  setMenu(mainWindow);
+  setMenu(mainWindow, resetWindow);
 
   if (process.env.NODE_ENV === 'development') {
     mainWindow.loadURL('http://localhost:5173');

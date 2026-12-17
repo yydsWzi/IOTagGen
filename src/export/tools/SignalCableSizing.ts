@@ -6,7 +6,7 @@ export type AnalogWiring = 'signal' | 'powered' | 'four-wire' | 'loop';
 export const ANALOG_WIRING = {
   signal: { label: '+ / −', cores: 2 },
   powered: { label: '24V / + / −', cores: 3 },
-  'four-wire': { label: '24V / + / − / 0V', cores: 4 },
+  'four-wire': { label: '独立 0V（四芯：24V / + / − / 0V）', cores: 4 },
   loop: { label: '两线制变送器（24V / +）', cores: 2 },
 } satisfies Record<AnalogWiring, { label: string; cores: number }>;
 
@@ -102,7 +102,9 @@ export function calculateSignalCable(device: DeviceTypeConfig, options: SignalCa
   const fixedSignal = signalOnlyAI.has(device.name) || (device.name === 'VMP' && !vmpOnlyPT);
   const analogInputs = points.filter(point => point.ioType === 'AI').map(point => {
     const suffix = point.tagName.slice(sourceName.length + 1);
-    const mode: AnalogWiring = fixedSignal ? 'signal' : !vmpOnlyPT && options.analog[suffix] === 'loop' ? 'loop' : 'powered';
+    const selected = options.analog[suffix];
+    const mode: AnalogWiring = fixedSignal ? 'signal' : vmpOnlyPT ? 'powered'
+      : selected === 'loop' || selected === 'powered' ? selected : 'four-wire';
     return { suffix, mode };
   });
   const analogOutputs = points.filter(point => point.ioType === 'AO').length;
@@ -119,7 +121,8 @@ export function calculateSignalCable(device: DeviceTypeConfig, options: SignalCa
   const split = device.name === 'SEI' || options.layout === 'split' || (options.layout === 'auto'
     && isValveSignalDevice(device.name));
   const shieldedCores = analogInputs.reduce((total, point) => {
-    const splitSupply = !vmpOnlyPT && point.mode === 'powered' && (digital > 0 || options.usedCable?.some(segment => segment.type === 'KVVR'));
+    const splitSupply = !vmpOnlyPT && (point.mode === 'powered' || point.mode === 'four-wire')
+      && (digital > 0 || options.usedCable?.some(segment => segment.type === 'KVVR'));
     return total + (splitSupply ? 2 : ANALOG_WIRING[point.mode].cores);
   }, aoCores);
   const splitUnshielded = minimum - shieldedCores;
