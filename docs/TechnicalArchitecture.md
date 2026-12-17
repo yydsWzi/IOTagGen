@@ -1213,6 +1213,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
 全局“保存”除写入 localStorage 外，还会生成一份包含 `configs`、`projectInfo` 和 `deviceTypes` 的 JSON 快照。Electron 主进程将文件按本地时间戳命名后写入 EXE 同级 `config-backups` 目录，并返回文件路径；同一毫秒内发生重名时追加序号，避免覆盖旧备份。浏览器版生成带时间戳的 JSON 下载。快照结构与全局“导入配置”兼容，用户可从备份目录或下载目录手动选择恢复。桌面端通过预加载 IPC 传递 JSON 字符串并以 UTF-8 写入。
 
+顶部“导入配置”使用独立按钮触发隐藏的 JSON 文件输入框。全局样式会禁用包含文件输入框的 `label` 的鼠标事件，因此不能用这类标签作为导入按钮。
+
 ```mermaid
 flowchart TD
     A[用户点击导出按钮] --> B{是否 Electron 环境?}

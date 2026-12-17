@@ -380,17 +380,21 @@ export const ActionButtons: React.FC<ActionButtonsProps> = ({ activeTab, onReset
             <FileJson className="w-3.5 h-3.5" />
             导出配置
           </button>
-          <label className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition-colors cursor-pointer">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition-colors cursor-pointer"
+          >
             <Upload className="w-3.5 h-3.5" />
             导入配置
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json"
-              onChange={handleImportConfig}
-              className="hidden"
-            />
-          </label>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json"
+            onChange={handleImportConfig}
+            className="hidden"
+          />
         </>
       )}
 

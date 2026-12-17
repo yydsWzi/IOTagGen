@@ -1330,7 +1330,7 @@ const HelpPage = () => {
                   </details>
                   <details className="bg-gray-700 rounded-lg p-4">
                     <summary className="text-gray-300 font-medium cursor-pointer">配置数据会自动保存吗？</summary>
-                    <p className="text-gray-400 text-sm mt-2">配置修改会自动保存到本地存储。点击顶部“保存”还会生成一份带项目名和时间戳的 JSON 备份。EXE 版保存在 EXE 同级的 config-backups 文件夹，浏览器版会下载备份文件；需要恢复时点击“导入配置”并选择对应文件。</p>
+                    <p className="text-gray-400 text-sm mt-2">配置修改会自动保存到本地存储。点击顶部“保存”还会生成一份带项目名和时间戳的 JSON 备份。EXE 版保存在 EXE 同级的 config-backups 文件夹，浏览器版会下载备份文件。恢复项目时，在模块配置页点击顶部“导入配置”按钮，选择对应的 JSON 备份文件。</p>
                   </details>
                   <details className="bg-gray-700 rounded-lg p-4">
                     <summary className="text-gray-300 font-medium cursor-pointer">如何导出配置？</summary>
