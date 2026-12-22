@@ -153,7 +153,8 @@ function ensureQ01(rows: PowerLoadRow[]): PowerLoadRow[] {
  * 2. P/RST不匹配时 → 以线型解析芯数为准（忽略空开P数和R/S/T列）
  */
 function getRowCoreCount(row: PowerLoadRow): number {
-  if (!row.poles && !row.remark) return 1;
+  const lineType = row.cableLineType ?? '';
+  if (!row.poles && !lineType) return 1;
   const info = getBreakerInfo(row.poles, row.rPhase, row.sPhase, row.tPhase);
 
   // 空开类型正常时按空开类型
@@ -161,8 +162,8 @@ function getRowCoreCount(row: PowerLoadRow): number {
   if (info.breakerType === 'single-phase') return 3;
 
   // P/RST 不匹配或无法判断时，以线型为准
-  if (row.remark && row.remark.trim()) {
-    const parsed = parseCableType(row.remark);
+  if (lineType.trim()) {
+    const parsed = parseCableType(lineType);
     if (parsed && parsed.totalCores > 0) {
       return parsed.totalCores;
     }
@@ -208,6 +209,7 @@ class CableRowWriter {
   endConn = '';
   remark = '';
   poles: number | null = null;
+  singleCurrent = false;
 
   constructor(
     ws: XLSX.WorkSheet,
@@ -300,11 +302,11 @@ class CableRowWriter {
 
     for (let i = 0; i < this.coreCount; i++) {
       const r = this.startRow + i;
-      const sc = getStartConn(i);
-      setCell(this.ws, r, COL.COLOR, colors[i] || '', dataStyle);
-      setCell(this.ws, r, COL.TUBE_NO, '', leftAlignStyle, `=$B${er}&"${tubeSuffixes[i] || ''}"`);
+      const sc = this.singleCurrent ? { value: '', formula: '' } : getStartConn(i);
+      setCell(this.ws, r, COL.COLOR, this.singleCurrent ? '' : colors[i] || '', dataStyle);
+      setCell(this.ws, r, COL.TUBE_NO, '', leftAlignStyle, this.singleCurrent ? '' : `=$B${er}&"${tubeSuffixes[i] || ''}"`);
       setCell(this.ws, r, COL.START_CONN, sc.value, leftAlignStyle, sc.formula);
-      setCell(this.ws, r, COL.END_CONN, '', leftAlignStyle, getEndConnFormula(i));
+      setCell(this.ws, r, COL.END_CONN, '', leftAlignStyle, this.singleCurrent ? '' : getEndConnFormula(i));
       setCell(this.ws, r, COL.REMARK, '', dataStyle);
     }
 
@@ -325,7 +327,8 @@ function generateCableSheet(panel: PowerPanelSheet): XLSX.WorkSheet {
   const merges: any[] = [];
 
   // 确保有 Q01
-  const rows = ensureQ01(panel.rows);
+  const singleCurrent = panel.meta.currentLayout === 'single-current';
+  const rows = singleCurrent ? panel.rows : ensureQ01(panel.rows);
 
   // ─── Row 0: 合并标题 A1:K1 ──────────────────────────────
   const title = panel.meta.panelName || '电力拉线表';
@@ -349,36 +352,38 @@ function generateCableSheet(panel: PowerPanelSheet): XLSX.WorkSheet {
     // 预留点位（设备名称包含 SPARE）：保留行但线型留空
     const isSpare = row.device && /SPARE/i.test(row.device);
 
-    const coreCount = getRowCoreCount(row);
-
     // 获取线型（优先使用用户在输出预览中覆盖的线型）
+    const sourceLineType = row.cableLineType ?? '';
     let lineType = '';
-    if (!isSpare && row.remark && row.remark.trim()) {
+    if (!isSpare && sourceLineType.trim()) {
       if (row.outputLineTypeOverride) {
         lineType = row.outputLineTypeOverride;
+      } else if (singleCurrent) {
+        lineType = sourceLineType;
       } else {
         const info = getBreakerInfo(row.poles, row.rPhase, row.sPhase, row.tPhase);
         if (info.breakerType) {
           // 空开类型正常：走完整线型生成（含自动展开等）
-          const result = generatePullSheetLineType(row.remark, info.breakerType, row.poles);
+          const result = generatePullSheetLineType(sourceLineType, info.breakerType, row.poles);
           lineType = result.lineType;
         } else {
           // P/RST 不匹配：以线型为准，从线型芯数推断空开类型
-          const parsed = parseCableType(row.remark);
+          const parsed = parseCableType(sourceLineType);
           if (parsed && parsed.totalCores >= 4) {
             // 4芯及以上视为三相
-            const result = generatePullSheetLineType(row.remark, 'three-phase', row.poles);
+            const result = generatePullSheetLineType(sourceLineType, 'three-phase', row.poles);
             lineType = result.lineType;
           } else if (parsed && parsed.totalCores > 0) {
             // 1-3芯视为单相
-            const result = generatePullSheetLineType(row.remark, 'single-phase', row.poles);
+            const result = generatePullSheetLineType(sourceLineType, 'single-phase', row.poles);
             lineType = result.lineType;
           } else {
-            lineType = row.remark;
+            lineType = sourceLineType;
           }
         }
       }
     }
+    const coreCount = singleCurrent ? Math.max(1, parseCableType(lineType)?.totalCores ?? 0) : getRowCoreCount(row);
 
     // 生成序列号公式：=MAX($A$2:A{prevRow})+1（引用到前一个数据块末尾，Excel 1-based 行号）
     const prevExcelRow = dataRow; // 前一行的 0-based 行号 = Excel 行号
@@ -393,9 +398,11 @@ function generateCableSheet(panel: PowerPanelSheet): XLSX.WorkSheet {
     writer.wireType = lineType;
     writer.serialFormula = serialFormula;
     writer.wireNoFormula = wireNoFormula;
-    writer.startFormula = `"Q"&TEXT(A${currentExcelRow},"00")`;
+    if (singleCurrent) writer.start = row.name;
+    else writer.startFormula = `"Q"&TEXT(A${currentExcelRow},"00")`;
     writer.endFormula = `=$B${currentExcelRow}`;
     writer.poles = row.poles;
+    writer.singleCurrent = singleCurrent;
     const deviceStartRow = dataRow;
     dataRow = writer.write();
     if (row.cancelled) {

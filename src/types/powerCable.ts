@@ -18,6 +18,8 @@ export interface PowerPanelMeta {
   powerSource?: string;
   /** 盘柜编号（旧版/汇总型负载表可能提供） */
   panelNo?: string;
+  /** 源表只有 R 电流列时，不按三相相位表处理。 */
+  currentLayout?: 'single-current' | 'phase-columns';
 }
 
 /** 电力负载表中每行一条断路器/负载记录 */
@@ -48,11 +50,13 @@ export interface PowerLoadRow {
   breakerParams: string;
   /** 备注 */
   remark: string;
+  /** 确认的源线型列或用户修正值。 */
+  cableLineType?: string;
   /** 输出线型覆盖（用户在预览中手动修改后的线型，导出时优先使用） */
   outputLineTypeOverride?: string;
   /** 原始行号 */
   sourceRow: number;
-  /** 源电力负载表 K 列设备是否带删除线。 */
+  /** 源表「设备」单元格是否带删除线。 */
   cancelled?: boolean;
 }
 
@@ -66,12 +70,27 @@ export interface PowerPanelSheet {
   warnings: string[];
 }
 
+export interface PowerCableSourceColumn {
+  index: number;
+  letter: string;
+  header: string;
+  examples: string[];
+}
+
+export interface PowerCableSourceSheet {
+  sheet: PowerPanelSheet;
+  sourceName: string;
+  headers: ReadonlyMap<number, string>;
+  columnValues: ReadonlyMap<number, string[]>;
+}
+
 /** 完整导入结果 */
 export interface PowerCableImportResult {
   /** 原始文件名 */
   fileName: string;
   /** 各 Sheet 解析结果 */
   sheets: PowerPanelSheet[];
+  cableColumn?: { letter: string; header: string };
   /** 解析时间戳 */
   parsedAt: number;
 }

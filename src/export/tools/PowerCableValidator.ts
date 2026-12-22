@@ -12,6 +12,7 @@ import type { PowerPanelSheet, PowerLoadRow } from '../../types/powerCable';
 import {
   generatePullSheetLineType,
   getBreakerInfo,
+  parseCableType,
 } from './CableTypeParser';
 import type { BreakerType } from './CableTypeParser';
 
@@ -154,7 +155,7 @@ function validatePanel(panel: PowerPanelSheet): ValidationIssue[] {
   const deviceNameMap = new Map<string, number[]>();
   for (let i = 0; i < panel.rows.length; i++) {
     const row = panel.rows[i];
-    if (row.name === 'Q01') continue;
+    if (row.name === 'Q01' && panel.meta.currentLayout !== 'single-current') continue;
     if (!row.device || !row.device.trim()) continue;
     if (/SPARE/i.test(row.device)) continue;
     const name = row.device.trim();
@@ -167,7 +168,7 @@ function validatePanel(panel: PowerPanelSheet): ValidationIssue[] {
   for (const [name, indices] of deviceNameMap) {
     if (!/STS|UPS|MP/i.test(name)) continue;
     for (const idx of indices) {
-      if (!panel.rows[idx].remark || !panel.rows[idx].remark.trim()) {
+      if (!panel.rows[idx].cableLineType?.trim()) {
         stsUpsSpareRows.add(idx);
       }
     }
@@ -177,7 +178,8 @@ function validatePanel(panel: PowerPanelSheet): ValidationIssue[] {
     const row = panel.rows[i];
 
     // 跳过 Q01（盘柜自身总空开）
-    if (row.name === 'Q01') continue;
+    if (row.name === 'Q01' && panel.meta.currentLayout !== 'single-current') continue;
+    const lineType = row.cableLineType ?? '';
 
     // 跳过预留点位（设备名称包含 SPARE，不区分大小写）
     if (row.device && /SPARE/i.test(row.device)) continue;
@@ -194,7 +196,7 @@ function validatePanel(panel: PowerPanelSheet): ValidationIssue[] {
           panelName: panel.meta.panelName,
           category: 'duplicate-device',
           message: `设备名称「${name}」在本盘柜中重复出现 ${indices.length} 次`,
-          currentLineType: row.remark,
+          currentLineType: lineType,
           expectedCores: null,
           actualCores: null,
           breakerType: null,
@@ -205,7 +207,7 @@ function validatePanel(panel: PowerPanelSheet): ValidationIssue[] {
     }
 
     // ── 线型为空检测 ──
-    if (!row.remark || !row.remark.trim()) {
+    if (!lineType.trim()) {
       // STS/UPS 冗余备用条目允许线型为空
       if (stsUpsSpareRows.has(i)) continue;
       if (row.device && row.device.trim()) {
@@ -227,6 +229,16 @@ function validatePanel(panel: PowerPanelSheet): ValidationIssue[] {
       continue; // 线型为空，跳过后续校验
     }
 
+    if (panel.meta.currentLayout === 'single-current') {
+      // 只有一列电流时，不能从极数推断交流相位或接地芯。
+      if (!parseCableType(lineType)) issues.push({
+        rowIndex: i, breakerName: row.name, device: row.device, panelName: panel.meta.panelName,
+        category: 'needs-confirmation', message: '无法从所选线型读出芯数，请核对规格后手动修正。',
+        currentLineType: lineType, expectedCores: null, actualCores: null,
+        breakerType: null, poles: row.poles, breakerModel: row.breakerModel,
+      });
+      continue;
+    }
     // ── 空开P数和R/S/T相校验 ──
     const breakerInfo = getBreakerInfo(row.poles, row.rPhase, row.sPhase, row.tPhase, row.device);
 
@@ -238,7 +250,7 @@ function validatePanel(panel: PowerPanelSheet): ValidationIssue[] {
         panelName: panel.meta.panelName,
         category: 'phase-mismatch',
         message: breakerInfo.error,
-        currentLineType: row.remark,
+        currentLineType: lineType,
         expectedCores: breakerInfo.expectedCores,
         actualCores: null,
         breakerType: breakerInfo.breakerType,
@@ -250,7 +262,7 @@ function validatePanel(panel: PowerPanelSheet): ValidationIssue[] {
 
     // ── 线缆校验（仅在有备注/线型时） ──
     const result = generatePullSheetLineType(
-      row.remark,
+      lineType,
       breakerInfo.breakerType!,
       row.poles
     );
@@ -264,7 +276,7 @@ function validatePanel(panel: PowerPanelSheet): ValidationIssue[] {
         panelName: panel.meta.panelName,
         category: 'needs-confirmation',
         message: result.confirmReason,
-        currentLineType: row.remark,
+        currentLineType: lineType,
         expectedCores: breakerInfo.expectedCores,
         actualCores: result.totalCores,
         breakerType: breakerInfo.breakerType,
@@ -280,8 +292,8 @@ function validatePanel(panel: PowerPanelSheet): ValidationIssue[] {
         device: row.device,
         panelName: panel.meta.panelName,
         category: 'core-mismatch',
-        message: `线缆芯数不匹配：空开 ${row.poles}P 期望 ${breakerInfo.expectedCores} 芯，但线型 "${row.remark}" 解析为 ${result.totalCores} 芯`,
-        currentLineType: row.remark,
+        message: `线缆芯数不匹配：空开 ${row.poles}P 期望 ${breakerInfo.expectedCores} 芯，但线型 "${lineType}" 解析为 ${result.totalCores} 芯`,
+        currentLineType: lineType,
         expectedCores: breakerInfo.expectedCores,
         actualCores: result.totalCores,
         breakerType: breakerInfo.breakerType,
@@ -335,7 +347,8 @@ export function revalidateAfterFix(
   rowIndex: number
 ): ValidationIssue | null {
   // 线型为空检测
-  if (!row.remark || !row.remark.trim()) {
+  const lineType = row.cableLineType ?? '';
+  if (!lineType.trim()) {
     if (row.device && row.device.trim()) {
       return {
         rowIndex,
@@ -365,7 +378,7 @@ export function revalidateAfterFix(
       panelName,
       category: 'phase-mismatch',
       message: breakerInfo.error,
-      currentLineType: row.remark,
+      currentLineType: lineType,
       expectedCores: breakerInfo.expectedCores,
       actualCores: null,
       breakerType: breakerInfo.breakerType,
@@ -374,7 +387,7 @@ export function revalidateAfterFix(
     };
   }
 
-  const result = generatePullSheetLineType(row.remark, breakerInfo.breakerType!, row.poles);
+  const result = generatePullSheetLineType(lineType, breakerInfo.breakerType!, row.poles);
 
   if (result.needsConfirmation && result.confirmReason) {
     return {
@@ -384,7 +397,7 @@ export function revalidateAfterFix(
       panelName,
       category: 'needs-confirmation',
       message: result.confirmReason,
-      currentLineType: row.remark,
+      currentLineType: lineType,
       expectedCores: breakerInfo.expectedCores,
       actualCores: result.totalCores,
       breakerType: breakerInfo.breakerType,
@@ -400,8 +413,8 @@ export function revalidateAfterFix(
       device: row.device,
       panelName,
       category: 'core-mismatch',
-      message: `线缆芯数不匹配：空开 ${row.poles}P 期望 ${breakerInfo.expectedCores} 芯，但线型 "${row.remark}" 解析为 ${result.totalCores} 芯`,
-      currentLineType: row.remark,
+      message: `线缆芯数不匹配：空开 ${row.poles}P 期望 ${breakerInfo.expectedCores} 芯，但线型 "${lineType}" 解析为 ${result.totalCores} 芯`,
+      currentLineType: lineType,
       expectedCores: breakerInfo.expectedCores,
       actualCores: result.totalCores,
       breakerType: breakerInfo.breakerType,
@@ -426,21 +439,23 @@ export function generateOutputPreview(panels: PowerPanelSheet[]): OutputPreviewG
   const items: OutputPreviewItem[] = [];
 
   for (const panel of panels) {
+    if (panel.meta.currentLayout === 'single-current') continue;
     for (let i = 0; i < panel.rows.length; i++) {
       const row = panel.rows[i];
       if (row.name === 'Q01') continue;
       if (row.device && /SPARE/i.test(row.device)) continue;
-      if (!row.remark || !row.remark.trim()) continue;
+      const lineType = row.cableLineType ?? '';
+      if (!lineType.trim()) continue;
 
       const breakerInfo = getBreakerInfo(row.poles, row.rPhase, row.sPhase, row.tPhase, row.device);
       if (!breakerInfo.breakerType) continue;
 
-      const result = generatePullSheetLineType(row.remark, breakerInfo.breakerType, row.poles);
+      const result = generatePullSheetLineType(lineType, breakerInfo.breakerType, row.poles);
       if (result.needsConfirmation || !result.lineType) continue;
 
       // 判断是否为双拼或自动展开条目
-      const isDoubleSplice = row.remark.includes('双拼');
-      const isAutoExpand = result.lineType !== row.remark && !isDoubleSplice;
+      const isDoubleSplice = lineType.includes('双拼');
+      const isAutoExpand = result.lineType !== lineType && !isDoubleSplice;
 
       if (isDoubleSplice || isAutoExpand) {
         items.push({
@@ -449,7 +464,7 @@ export function generateOutputPreview(panels: PowerPanelSheet[]): OutputPreviewG
           device: row.device,
           poles: row.poles,
           breakerModel: row.breakerModel,
-          originalLineType: row.remark,
+          originalLineType: lineType,
           outputLineType: result.lineType,
           totalCores: result.totalCores,
           rowIndex: i,

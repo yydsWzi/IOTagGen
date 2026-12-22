@@ -1,5 +1,10 @@
 import * as XLSX from 'xlsx-js-style';
 
+export const POWER_LOAD_HEADERS = {
+  name: 'NAME', poles: 'P', brand: 'BRAND', ratedCurrent: 'AT', breakingCapacity: 'IC/KA',
+  kw: 'KW', r: 'R', s: 'S', t: 'T', device: '设备', model: '开关型号', params: '开关参数', remark: '备注',
+} as const;
+
 /**
  * IO workbook structure contract. Column indexes are zero-based to match SheetJS.
  * Importers and generators must use this definition instead of local numeric indexes.

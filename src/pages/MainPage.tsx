@@ -129,7 +129,7 @@ export const MainPage = () => {
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1">
+        <nav className="min-h-0 flex-1 overflow-y-auto p-3 space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -150,6 +150,10 @@ export const MainPage = () => {
             );
           })}
         </nav>
+
+        <footer className="shrink-0 px-2 py-2 text-center text-xs text-gray-400" title="© Dreamlu">
+          © <span className={sidebarCollapsed ? 'sr-only' : undefined}>Dreamlu</span>
+        </footer>
 
         <button
           onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
@@ -719,6 +723,7 @@ const HelpPage = () => {
                     <p className="text-gray-300 text-sm">电力拉线表用于导入电力负载表，校验线缆芯数与空开匹配，生成标准电力拉线表 Excel：</p>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• 导入电力负载表（.xlsx / .xls / .csv），每个 Sheet 对应一个配电盘柜</li>
+                      <li>• 优先读取 Power Panel Name 作为盘柜名称，支持 DCP 等只有 R 电流列的负载表</li>
                       <li>• 自动解析文件名：去除日期和版本后缀作为导出文件名默认值</li>
                       <li>• 解析并预览各盘柜的负载设备列表（支持折叠/展开）</li>
                       <li>• 校验线缆芯数与空开类型匹配，支持 5 类校验规则</li>
@@ -731,8 +736,9 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-orange-400 mb-2">使用流程</h4>
                     <ol className="text-gray-400 text-xs mt-2 space-y-1 list-decimal list-inside">
                       <li>点击上传区域，选择电力负载表 Excel 文件</li>
+                      <li>所有盘柜工作表的表头和列顺序必须一致。核对推荐列及样例，确认一次后应用于整个工作簿。旧表的备注列可手动选用，空值保持为空</li>
                       <li>系统自动解析文件名，去除日期部分作为导出文件名默认值（可手动修改）</li>
-                      <li>在预览区域查看各盘柜解析结果（点击盘柜名展开/折叠设备列表）</li>
+                      <li>在预览区域查看各盘柜解析结果。可在导入区重新选择线型列，应用后需要重新校验</li>
                       <li>点击「校验并导出」执行校验</li>
                       <li>查看校验结果：按类别标签快速筛选问题条目</li>
                       <li>如有双拼/自动展开条目，在输出线型预览中确认输出线型</li>
@@ -774,7 +780,7 @@ const HelpPage = () => {
                       <tbody>
                         <tr className="border-t border-gray-600"><td className="text-red-400 py-1.5">相数不匹配</td><td className="text-red-400 py-1.5">错误</td><td className="text-gray-300 py-1.5">空开P数与R/S/T相列非空数量不一致</td><td className="text-gray-300 py-1.5">否</td></tr>
                         <tr className="border-t border-gray-600"><td className="text-red-400 py-1.5">芯数不匹配</td><td className="text-red-400 py-1.5">错误</td><td className="text-gray-300 py-1.5">线缆芯数与空开类型期望芯数不一致</td><td className="text-gray-300 py-1.5">否</td></tr>
-                        <tr className="border-t border-gray-600"><td className="text-red-400 py-1.5">线型为空</td><td className="text-red-400 py-1.5">错误</td><td className="text-gray-300 py-1.5">线型（备注列）为空，必须补充</td><td className="text-red-300 py-1.5 font-medium">是</td></tr>
+                        <tr className="border-t border-gray-600"><td className="text-red-400 py-1.5">线型为空</td><td className="text-red-400 py-1.5">错误</td><td className="text-gray-300 py-1.5">所选列的线型为空，必须补充才能通过校验导出</td><td className="text-red-300 py-1.5 font-medium">是</td></tr>
                         <tr className="border-t border-gray-600"><td className="text-yellow-400 py-1.5">待确认</td><td className="text-yellow-400 py-1.5">警告</td><td className="text-gray-300 py-1.5">三相1芯线径 &lt; 25mm²，无法自动判断展开</td><td className="text-gray-300 py-1.5">否</td></tr>
                         <tr className="border-t border-gray-600"><td className="text-yellow-400 py-1.5">设备重复</td><td className="text-yellow-400 py-1.5">警告</td><td className="text-gray-300 py-1.5">同盘柜内非SPARE设备名重复</td><td className="text-gray-300 py-1.5">否</td></tr>
                       </tbody>
@@ -785,6 +791,7 @@ const HelpPage = () => {
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• <strong>三相空开（3P/4P）</strong>：期望 5 芯（3根相线 + 1根零线 + 1根地线）</li>
                       <li>• <strong>单相空开（1P/2P）</strong>：期望 3 芯（1根相线 + 1根零线 + 1根地线）</li>
+                      <li>• <strong>DCP 单电流表</strong>：R 按电流预览，保留原空开编号并按线型芯数展开。颜色、号码管和两端接线需按项目图纸填写</li>
                       <li>• STS/UPS/MP 设备且 R/S/T 全空时视为盘柜跳线，允许特殊处理</li>
                     </ul>
                   </div>
@@ -821,7 +828,7 @@ const HelpPage = () => {
                   <div className="border-t border-gray-600 pt-3">
                     <h4 className="text-sm font-medium text-purple-400 mb-2">特殊豁免规则</h4>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
-                      <li>• <strong>Q01 跳过</strong>：盘柜自身总空开（Q01）不参与校验</li>
+                      <li>• <strong>Q01 跳过</strong>：交流负载表的盘柜总空开（Q01）不参与校验</li>
                       <li>• <strong>SPARE 跳过</strong>：设备名含 SPARE（不区分大小写）的预留点位不参与校验</li>
                       <li>• <strong>STS/UPS/MP</strong>：设备名含 STS/UPS/MP 时，R/S/T 全空允许通过，线型为空时允许（盘柜跳线场景），豁免重复检测</li>
                     </ul>
@@ -832,7 +839,7 @@ const HelpPage = () => {
                   </details>
                   <details className="bg-gray-700 rounded-lg p-4">
                     <summary className="text-gray-300 font-medium cursor-pointer">跳过校验导出和直接导出有什么区别？</summary>
-                    <p className="text-gray-400 text-sm mt-2">「跳过校验导出」是在校验发现有问题时使用的，它会忽略相数不匹配和芯数不匹配的问题，直接使用备注列中的线型文本导出，但线型为空的条目仍然阻断导出。「跳过校验直接导出」是步骤 3 中未执行校验时的导出选项，直接将所有数据生成电力拉线表。两者都不会修改原始数据。</p>
+                    <p className="text-gray-400 text-sm mt-2">「跳过校验导出」允许忽略相数和芯数不匹配，线型为空仍会阻断。「跳过校验直接导出」不执行校验，空线型按空白导出。两者均使用已确认的来源列，且不会修改原文件。</p>
                   </details>
                   <details className="bg-gray-700 rounded-lg p-4">
                     <summary className="text-gray-300 font-medium cursor-pointer">如何修改空开的P数？</summary>

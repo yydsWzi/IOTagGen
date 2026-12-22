@@ -1,7 +1,7 @@
 /**
  * 线型解析引擎
  *
- * 解析电力负载表中"备注"列的线型信息，提取芯数、线径、电缆类型，
+ * 解析电力负载表所选列的线型信息，提取芯数、线径、电缆类型，
  * 并根据空开P数判断规则，生成拉线表中对应的线型文本。
  *
  * 解析规则：
@@ -136,7 +136,8 @@ function parseSingleSegment(text: string): CableSegment | null {
   // 双拼检测（位置不限：可在前面如"双拼YJV 1*70mm²"，也可在后面如"YJV 1*70mm²双拼"）
   const isDoubleSplice = hasDoubleSpliceMark(trimmed);
   // 去除双拼关键字后再解析线缆参数，避免干扰电缆类型和尺寸提取
-  const textForParse = trimmed.replace(/双拼/g, '').trim();
+  const textForParse = trimmed.normalize('NFKC').replace(/双拼/g, '')
+    .replace(/\s*[*×x]\s*(?=\d)/gi, '*').replace(/\s*mm\s*2\b/gi, 'mm²').trim();
 
   const cableType = extractCableType(textForParse);
   const isGround = isGroundCableType(cableType);

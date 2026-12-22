@@ -5,8 +5,10 @@
  */
 
 import * as XLSX from 'xlsx-js-style';
-import type { PowerCableImportResult, PowerPanelSheet, PowerPanelMeta, PowerLoadRow } from '../../types/powerCable';
-import { hasExcelCellStrikethrough, restoreImportedStrikethrough } from './ExcelCellUtils';
+import type { PowerCableImportResult, PowerPanelMeta, PowerLoadRow, PowerCableSourceSheet, PowerCableSourceColumn } from '../../types/powerCable';
+import { POWER_LOAD_HEADERS as H } from '../template/WorkbookTemplateContract';
+import { getExcelCellString, hasExcelCellStrikethrough, restoreImportedStrikethrough } from './ExcelCellUtils';
+import { restoreBiff8Strikethrough } from './Biff8Strikethrough';
 
 /** 从元信息行提取键值对 */
 function extractMetaValue(cellValue: unknown): string {
@@ -36,12 +38,22 @@ function getNextRowValue(sheet: XLSX.WorkSheet, r: number, c: number, endColumn:
   return '';
 }
 
+const cableHeader = /线型|线径|(?:电缆|线缆)\s*(?:型号|规格)|^(?:电缆|线缆|CABLE)$|\bCABLE\s+(?:TYPE|SIZE|SPEC(?:IFICATION)?)\b/i;
+const remarkHeader = /备注|\b(?:remarks?|notes?)\b/i;
+const cableModel = /(?:^|[^A-Z0-9])(?:YJYR?|YJY|YJVR?|YJV22|YJLV|BVR|BV|RVV[P]?|KVVR[P]?|KVV[P]?|VV22|VV|VVR)(?![A-Z0-9])/i;
+const normalizeHeader = (value: string) => value.normalize('NFKC').toUpperCase();
+
+function looksLikeCable(value: string) {
+  const text = value.normalize('NFKC');
+  return cableModel.test(text) && /(?:\d+\s*[*×x]\s*)?\d+(?:\.\d+)?\s*mm\s*2\b/i.test(text);
+}
+
 /** 解析单个 Sheet */
-function parseSheet(sheet: XLSX.WorkSheet, sheetName: string): PowerPanelSheet {
+function parseSheet(sheet: XLSX.WorkSheet, sheetName: string, selectCable: boolean): PowerCableSourceSheet | undefined {
   const warnings: string[] = [];
   const ref = sheet['!ref'];
   if (!ref) {
-    return { meta: { title: '', panelName: sheetName, powerType: '', location: '' }, rows: [], warnings: ['Sheet 为空'] };
+    return undefined;
   }
   const range = XLSX.utils.decode_range(ref);
 
@@ -114,29 +126,39 @@ function parseSheet(sheet: XLSX.WorkSheet, sheetName: string): PowerPanelSheet {
       const rowColumns = new Map<string, number>();
       for (let c = range.s.c; c <= range.e.c; c++) {
         const value = extractMetaValue(getCellValue(sheet, r, c));
-        if (value) rowColumns.set(value, c);
+        if (value) rowColumns.set(normalizeHeader(value), c);
       }
       // 汇总表可能也有 Name 列，但不是设备负载明细；用负载表特征列组合识别。
-      const requiredHeaders = ['Name', 'P', 'BRAND', 'AT', 'IC/KA', 'KW', 'R', 'S', 'T', '设备'];
+      const requiredHeaders = [H.name, H.poles, H.brand, H.ratedCurrent, H.breakingCapacity, H.kw, H.r, H.device];
       if (requiredHeaders.every((header) => rowColumns.has(header))) {
+        if (rowColumns.has(H.s) !== rowColumns.has(H.t)) {
+          if (selectCable) throw new Error(`工作表「${sheetName}」的电流列不完整。请统一所有盘柜的列结构，使用 R/S/T 或仅 R。`);
+          continue;
+        }
         headerRow = r;
+        meta.currentLayout = rowColumns.has(H.s) ? 'phase-columns' : 'single-current';
         rowColumns.forEach((column, header) => colMap.set(header, column));
         break;
       }
     }
   }
 
-  if (headerRow === -1) {
-    warnings.push('未找到标准负载明细表头（需要 Name、P、BRAND、AT、IC/KA、KW、R、S、T、设备列）；该 Sheet 可能是汇总页');
-    return { meta, rows: [], warnings };
+  if (headerRow === -1) return undefined;
+  if (!meta.title && meta.currentLayout === 'single-current') {
+    for (let r = range.s.r; r < headerRow && !meta.title; r++) {
+      for (let c = range.s.c; c <= range.e.c && !meta.title; c++) {
+        const value = getExcelCellString(sheet[XLSX.utils.encode_cell({ r, c })]);
+        if (/DC\s*24\s*V|24\s*V\s*DC/i.test(value)) meta.title = value;
+      }
+    }
   }
 
   // 从表头下一行开始解析数据
   const rows: PowerLoadRow[] = [];
   for (let r = headerRow + 1; r <= range.e.r; r++) {
-    const nameVal = extractMetaValue(getCellValue(sheet, r, colMap.get('Name') ?? range.s.c));
+    const nameVal = extractMetaValue(getCellValue(sheet, r, colMap.get(H.name)!));
     // 跳过空行
-    if (!nameVal && !extractMetaValue(getCellValue(sheet, r, colMap.get('设备') ?? range.s.c + 9))) {
+    if (!nameVal && !extractMetaValue(getCellValue(sheet, r, colMap.get(H.device)!))) {
       continue;
     }
 
@@ -147,20 +169,20 @@ function parseSheet(sheet: XLSX.WorkSheet, sheetName: string): PowerPanelSheet {
 
     rows.push({
       name: nameVal,
-      poles: safeNumber(col('P')),
-      brand: extractMetaValue(col('BRAND')),
-      breakingCapacity: safeNumber(col('IC/KA') ?? col('AT')),
-      ratedCurrent: safeNumber(col('AT') ?? col('IC/KA')),
-      kw: safeNumber(col('KW')),
-      rPhase: extractMetaValue(col('R')),
-      sPhase: extractMetaValue(col('S')),
-      tPhase: extractMetaValue(col('T')),
-      device: extractMetaValue(col('设备')),
-      breakerModel: extractMetaValue(col('开关型号')),
-      breakerParams: extractMetaValue(col('开关参数')),
-      remark: extractMetaValue(col('备注')),
+      poles: safeNumber(col(H.poles)),
+      brand: extractMetaValue(col(H.brand)),
+      breakingCapacity: safeNumber(col(H.breakingCapacity) ?? col(H.ratedCurrent)),
+      ratedCurrent: safeNumber(col(H.ratedCurrent) ?? col(H.breakingCapacity)),
+      kw: safeNumber(col(H.kw)),
+      rPhase: extractMetaValue(col(H.r)),
+      sPhase: extractMetaValue(col(H.s)),
+      tPhase: extractMetaValue(col(H.t)),
+      device: extractMetaValue(col(H.device)),
+      breakerModel: extractMetaValue(col(H.model)),
+      breakerParams: extractMetaValue(col(H.params)),
+      remark: extractMetaValue(col(H.remark)),
       sourceRow: r + 1, // Excel 行号（1-based）
-      cancelled: hasExcelCellStrikethrough(sheet[XLSX.utils.encode_cell({ r, c: colMap.get('设备') ?? range.s.c + 9 })]),
+      cancelled: hasExcelCellStrikethrough(sheet[XLSX.utils.encode_cell({ r, c: colMap.get(H.device)! })]),
     });
   }
 
@@ -168,33 +190,97 @@ function parseSheet(sheet: XLSX.WorkSheet, sheetName: string): PowerPanelSheet {
     warnings.push('表头行下方未找到有效数据行');
   }
 
-  return { meta, rows, warnings };
+  const headers = new Map<number, string>();
+  const columnValues = new Map<number, string[]>();
+  if (selectCable) {
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const read = (r: number) => getExcelCellString(sheet[XLSX.utils.encode_cell({ r, c })]);
+      const header = read(headerRow);
+      const values = rows.map(row => read(row.sourceRow - 1));
+      if (header) headers.set(c, header);
+      if (values.some(Boolean)) columnValues.set(c, values);
+    }
+  }
+  return { sheet: { meta, rows, warnings }, sourceName: sheetName, headers, columnValues };
 }
 
 /**
  * 解析电力负载表 Excel 文件
  * 每个 Sheet 对应一个 Power Panel
  */
-export async function parsePowerLoadFile(file: File): Promise<PowerCableImportResult> {
- const arrayBuffer = await file.arrayBuffer();
+async function readPowerLoad(file: File, selectCable: boolean) {
+  const arrayBuffer = await file.arrayBuffer();
   const workbook = XLSX.read(arrayBuffer, { type: 'array', cellStyles: true, bookFiles: true });
   restoreImportedStrikethrough(workbook);
+  if (selectCable) restoreBiff8Strikethrough(workbook, arrayBuffer);
 
-  const sheets: PowerPanelSheet[] = [];
+  const sources: PowerCableSourceSheet[] = [];
 
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) continue;
-    const result = parseSheet(sheet, sheetName);
-    // 汇总/概览 Sheet 的布局与负载明细不同，只保留真正含 Name 表头的盘柜。
-    if (result.rows.length > 0 || !result.warnings.some((warning) => warning.includes('未找到标准负载明细表头'))) {
-      sheets.push(result);
+    const result = parseSheet(sheet, sheetName, selectCable);
+    if (result) sources.push(result);
+  }
+  return { fileName: file.name, sources, parsedAt: Date.now() };
+}
+
+export async function parsePowerLoadFile(file: File): Promise<PowerCableImportResult> {
+  const { sources, ...info } = await readPowerLoad(file, false);
+  return { ...info, sheets: sources.map(source => source.sheet) };
+}
+
+export async function readPowerCableSource(file: File) {
+  const result = await readPowerLoad(file, true);
+  const [reference, ...others] = result.sources;
+  if (!reference) return { ...result, columns: [], suggestedColumn: undefined };
+
+  // Compare physical Excel column positions, regardless of each sheet's used range.
+  for (const sheet of others) {
+    for (const index of new Set([...reference.headers.keys(), ...sheet.headers.keys()])) {
+      const expected = reference.headers.get(index) ?? '';
+      const actual = sheet.headers.get(index) ?? '';
+      if (normalizeHeader(expected) !== normalizeHeader(actual)) {
+        const letter = XLSX.utils.encode_col(index);
+        throw new Error(`盘柜表列结构不一致。工作表「${sheet.sourceName}」的 ${letter} 列为「${actual || '无表头'}」，工作表「${reference.sourceName}」的同列为「${expected || '无表头'}」。请统一所有盘柜的列名和顺序后重新导入。`);
+      }
     }
   }
 
-  return {
-    fileName: file.name,
-    sheets,
-    parsedAt: Date.now(),
-  };
+  const indices = new Set(reference.headers.keys());
+  for (const { columnValues } of result.sources) {
+    columnValues.forEach((_values, index) => indices.add(index));
+  }
+  const candidates = [...indices].sort((a, b) => a - b).map((index): {
+    matches: number; specHeader: boolean; column: PowerCableSourceColumn;
+  } => {
+    const header = reference.headers.get(index) ?? '';
+    const values = result.sources.flatMap(({ columnValues }) => columnValues.get(index) ?? []).filter(Boolean);
+    const matches = values.filter(looksLikeCable);
+    const examples = [...new Set(matches.length ? matches : values)].slice(0, 3);
+    return { matches: matches.length, specHeader: cableHeader.test(header), column: {
+      index, letter: XLSX.utils.encode_col(index), header, examples,
+    } };
+  });
+  // Legacy workbooks can explicitly use remarks, but they are never recommended.
+  const suggested = candidates.filter(({ column, matches, specHeader }) =>
+    !remarkHeader.test(column.header) && (matches || specHeader))
+    .sort((a, b) => Number(b.matches > 0) - Number(a.matches > 0) ||
+      Number(b.specHeader) - Number(a.specHeader) || b.matches - a.matches)[0];
+  return { ...result, columns: candidates.map(({ column }) => column), suggestedColumn: suggested?.column.index };
+}
+
+export type PowerCableSourceImport = Awaited<ReturnType<typeof readPowerCableSource>>;
+
+export function applyPowerCableColumn(
+  source: PowerCableSourceImport, index: number,
+): PowerCableImportResult {
+  const column = source.columns.find(item => item.index === index);
+  if (!column) throw new Error('请选择工作簿的线型来源列。');
+  const sheets = source.sources.map(({ sheet, columnValues }) => ({
+    ...sheet,
+    rows: sheet.rows.map((row, i) => ({ ...row, cableLineType: columnValues.get(index)?.[i] ?? '' })),
+  }));
+  return { fileName: source.fileName, parsedAt: source.parsedAt, sheets,
+    cableColumn: { letter: column.letter, header: column.header } };
 }

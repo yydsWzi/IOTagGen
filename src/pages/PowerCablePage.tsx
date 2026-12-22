@@ -19,11 +19,13 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
-import { parsePowerLoadFile } from '../export/tools/PowerLoadParser';
+import { applyPowerCableColumn, readPowerCableSource, type PowerCableSourceImport } from '../export/tools/PowerLoadParser';
 import { exportPowerCableWorkbook } from '../export/tools/PowerCableExporter';
 import { validateAllPanels, generateOutputPreview } from '../export/tools/PowerCableValidator';
 import type { ValidationResult, OutputPreviewGroup } from '../export/tools/PowerCableValidator';
 import { ValidationTable } from '../components/powerCable/ValidationTable';
+import { PowerCableColumnDialog } from '../components/powerCable/PowerCableColumnDialog';
+import { BusyInteractionGuard, waitForBusyGuardPaint } from '../components/BusyInteractionGuard';
 import type { PowerCableImportResult, PowerPanelSheet } from '../types/powerCable';
 
 // ─── 辅助组件：表格悬停提示 ───────────────────────────────
@@ -72,6 +74,10 @@ export const PowerCablePage = () => {
   // 导入状态
   const [importResult, setImportResult] = useState<PowerCableImportResult | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [pendingSource, setPendingSource] = useState<PowerCableSourceImport | null>(null);
+  const [confirmedSource, setConfirmedSource] = useState<PowerCableSourceImport | null>(null);
+  const [confirmedColumn, setConfirmedColumn] = useState<number>();
+  const [importError, setImportError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // 预览解析结果整体折叠（初始折叠）
@@ -139,6 +145,10 @@ export const PowerCablePage = () => {
   // ─── 清除导入 ───────────────────────────────────────────
   const handleClearImport = useCallback(() => {
     setImportResult(null);
+    setPendingSource(null);
+    setConfirmedSource(null);
+    setConfirmedColumn(undefined);
+    setImportError('');
     setExpandedSheet(null);
     setValidation(null);
     setShowValidation(false);
@@ -164,12 +174,14 @@ export const PowerCablePage = () => {
       localStorage.setItem('powerCableImport', JSON.stringify({
         fileName: importResult.fileName,
         parsedAt: importResult.parsedAt,
+        cableColumn: importResult.cableColumn,
         sheets: saveData,
       }));
       alert('电力负载数据已保存到本地');
     };
 
     const handleExportRequest = () => {
+      if (pendingSource || isImporting) return;
       if (forceExportRef.current) {
         forceExportRef.current();
       } else if (importResult && importResult.sheets.length > 0) {
@@ -194,11 +206,12 @@ export const PowerCablePage = () => {
       window.removeEventListener('power-cable-export-request', handleExportRequest);
       window.removeEventListener('power-cable-reset-request', handleResetRequest);
     };
-  }, [importResult, handleClearImport, exportFileName, buildExportFileName]);
+  }, [importResult, handleClearImport, exportFileName, buildExportFileName, pendingSource, isImporting]);
 
   // ─── 文件导入处理 ───────────────────────────────────────
   const handleFileUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
     if (!file) return;
 
     if (!file.name.match(/\.(xlsx|xls|csv)$/i)) {
@@ -207,29 +220,36 @@ export const PowerCablePage = () => {
     }
 
     setIsImporting(true);
+    setImportError('');
+    try {
+      await waitForBusyGuardPaint();
+      const source = await readPowerCableSource(file);
+      if (!source.sources.some(item => item.sheet.rows.length)) throw new Error('未识别到负载明细。请检查 Name、设备及电流表头。');
+      setPendingSource(source);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : '解析文件失败，请检查文件格式。');
+    } finally {
+      setIsImporting(false);
+    }
+  }, []);
+
+  const confirmSource = (column: number) => {
+    if (!pendingSource) return;
+    const result = applyPowerCableColumn(pendingSource, column);
+    if (pendingSource !== confirmedSource) setExportFileName(parseFileName(result.fileName));
+    setConfirmedSource(pendingSource);
+    setConfirmedColumn(column);
+    setPendingSource(null);
+    setImportResult(result);
     setExpandedSheet(null);
     setValidation(null);
     setShowValidation(false);
     setOutputPreview([]);
     setShowOutputPreview(false);
 
-    try {
-      const result = await parsePowerLoadFile(file);
-      setImportResult(result);
-      // 从导入文件名解析导出文件名（去除日期部分）
-      setExportFileName(parseFileName(file.name));
-      // 默认展开第一个有数据的 Sheet
-      const firstWithData = result.sheets.find(s => s.rows.length > 0);
-      if (firstWithData) setExpandedSheet(firstWithData.meta.panelName);
-    } catch (err) {
-      console.error('解析电力负载表失败:', err);
-      alert('解析文件失败，请检查文件格式');
-    } finally {
-      setIsImporting(false);
-    }
-
-    e.target.value = '';
-  }, []);
+    const firstWithData = result.sheets.find(s => s.rows.length > 0);
+    if (firstWithData) setExpandedSheet(firstWithData.meta.panelName);
+  };
 
   // ─── 执行校验 ───────────────────────────────────────────
   const handleValidate = useCallback(() => {
@@ -295,6 +315,11 @@ export const PowerCablePage = () => {
 
   return (
     <div className="p-6 space-y-4">
+      <BusyInteractionGuard active={isImporting} />
+      {pendingSource && <PowerCableColumnDialog source={pendingSource}
+        initial={pendingSource === confirmedSource ? confirmedColumn : undefined}
+        editing={pendingSource === confirmedSource} onCancel={() => setPendingSource(null)} onConfirm={confirmSource} />}
+      {importError && <p role="alert" className="rounded bg-red-900/50 p-3 text-red-200">{importError}</p>}
       {/* 页面标题 */}
       <div className="flex items-center gap-3">
         <div className="p-2 bg-yellow-500/10 rounded-lg">
@@ -314,13 +339,15 @@ export const PowerCablePage = () => {
             <h2 className="text-white font-semibold">导入电力负载表</h2>
           </div>
           {importResult && (
-            <button
-              onClick={handleClearImport}
-              className="flex items-center gap-1 text-gray-400 hover:text-red-400 text-sm transition-colors"
-            >
-              <Trash2 size={14} />
-              清除
-            </button>
+            <div className="flex items-center gap-4 text-sm">
+              {confirmedSource && <button type="button" className="text-orange-300 hover:text-orange-200"
+                onClick={() => setPendingSource(confirmedSource)}>重新选择线型列</button>}
+              <button type="button" onClick={handleClearImport}
+                className="flex items-center gap-1 text-gray-400 hover:text-red-400 transition-colors">
+                <Trash2 size={14} />
+                清除
+              </button>
+            </div>
           )}
         </div>
 
@@ -345,6 +372,9 @@ export const PowerCablePage = () => {
                 <p className="text-gray-400 text-xs">
                   解析完成于 {new Date(importResult.parsedAt).toLocaleTimeString()}
                 </p>
+                {importResult.cableColumn && <p className="text-gray-300 text-xs">
+                  线型来源 {importResult.cableColumn.letter} 列{importResult.cableColumn.header && ` · ${importResult.cableColumn.header}`}
+                </p>}
               </div>
               <div className="flex gap-3 text-xs">
                 <span className="bg-gray-600 text-gray-300 px-2 py-1 rounded">
@@ -418,6 +448,7 @@ export const PowerCablePage = () => {
                     <div className="flex items-center gap-3">
                       <FileSpreadsheet className="text-yellow-400" size={16} />
                       <span className="text-white text-sm font-medium">{sheet.meta.panelName}</span>
+                      {sheet.meta.currentLayout === 'single-current' && <span className="text-yellow-300 text-xs">单列电流</span>}
                       {sheet.meta.powerType && (
                         <span className="text-gray-400 text-xs">({sheet.meta.powerType})</span>
                       )}
@@ -438,16 +469,19 @@ export const PowerCablePage = () => {
                             <th className="px-2 py-1.5 text-left font-medium">Name</th>
                             <th className="px-2 py-1.5 text-left font-medium">P</th>
                             <th className="px-2 py-1.5 text-left font-medium">开关型号</th>
-                            <th className="px-2 py-1.5 text-left font-medium">R</th>
-                            <th className="px-2 py-1.5 text-left font-medium">S</th>
-                            <th className="px-2 py-1.5 text-left font-medium">T</th>
+                            <th className="px-2 py-1.5 text-left font-medium">{sheet.meta.currentLayout === 'single-current' ? '电流 (A)' : 'R'}</th>
+                            {sheet.meta.currentLayout !== 'single-current' && <>
+                              <th className="px-2 py-1.5 text-left font-medium">S</th>
+                              <th className="px-2 py-1.5 text-left font-medium">T</th>
+                            </>}
                             <th className="px-2 py-1.5 text-left font-medium">设备</th>
-                            <th className="px-2 py-1.5 text-left font-medium">备注(线型)</th>
+                            <th className="px-2 py-1.5 text-left font-medium">线型</th>
+                            <th className="px-2 py-1.5 text-left font-medium">备注</th>
                           </tr>
                         </thead>
                         <tbody>
                           {sheet.rows.length === 0 ? (
-                            <tr><td colSpan={9} className="px-2 py-4 text-center text-gray-500">无数据</td></tr>
+                            <tr><td colSpan={sheet.meta.currentLayout === 'single-current' ? 8 : 10} className="px-2 py-4 text-center text-gray-500">无数据</td></tr>
                           ) : (
                             sheet.rows.map((row, i) => (
                               <tr key={i} className="border-t border-gray-700 hover:bg-gray-700/30">
@@ -456,9 +490,12 @@ export const PowerCablePage = () => {
                                 <td className="px-2 py-1.5 text-gray-300">{row.poles ?? '-'}</td>
                                 <td className="px-2 py-1.5 text-gray-400 max-w-[120px] truncate" title={row.breakerModel}>{row.breakerModel || '-'}</td>
                                 <td className="px-2 py-1.5 text-gray-300">{formatPhaseValue(row.rPhase)}</td>
-                                <td className="px-2 py-1.5 text-gray-300">{formatPhaseValue(row.sPhase)}</td>
-                                <td className="px-2 py-1.5 text-gray-300">{formatPhaseValue(row.tPhase)}</td>
+                                {sheet.meta.currentLayout !== 'single-current' && <>
+                                  <td className="px-2 py-1.5 text-gray-300">{formatPhaseValue(row.sPhase)}</td>
+                                  <td className="px-2 py-1.5 text-gray-300">{formatPhaseValue(row.tPhase)}</td>
+                                </>}
                                 <td className="px-2 py-1.5 text-white">{row.device || '-'}</td>
+                                <td className="px-2 py-1.5 text-gray-300 max-w-xs truncate" title={row.cableLineType}>{row.cableLineType || '-'}</td>
                                 <td className="px-2 py-1.5 text-gray-400 max-w-xs truncate" title={row.remark}>{row.remark || '-'}</td>
                               </tr>
                             ))

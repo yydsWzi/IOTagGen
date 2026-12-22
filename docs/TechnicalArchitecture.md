@@ -804,8 +804,12 @@ E 列同缆连续的同一点位自动合并，号码管引用合并首格，后
 
 ### 8.9 电力拉线表校验逻辑
 
+PowerLoadParser 按表头识别负载明细，优先读取 Power Panel Name。R/S/T 齐全时为三相列结构，只有 R 时为单电流结构。删除线按“设备”表头定位，分别从 XLSX 样式和 XLS 的 BIFF8 字体记录还原。电力拉线导入按 Excel 绝对列号比较各盘柜表头，一致时汇总样例并推荐一个全局来源列。确认后将所选列的值写入各负载的 `cableLineType`，与 `remark` 分开保存。备注可手动选用，空值保持为空。
+
+单电流结构保留源空开编号，按选定线型的芯数展开。校验不套用交流相数、期望芯数或双拼自动展开规则，无法解析芯数时提示待确认。导出保持 A:K 布局，颜色、号码管和两端接线留空。
+
 ```
-校验流程：
+交流表校验流程：
 1. PowerLoadParser 解析 Excel，每个 Sheet 对应一个配电盘柜
 2. 遍历所有 Panel 的所有行
 3. 跳过 Q01（盘柜总空开）和 SPARE（预留点位）
@@ -826,7 +830,7 @@ E 列同缆连续的同一点位自动合并，号码管引用合并首格，后
 - 同种类型合并分组（category + poles + lineType）
 - ValidationTable 使用 Handsontable 展示，支持类别标签筛选
 - 修正后重新校验（revalidateAfterFix）
-- 跳过校验导出：空线型（empty-linetype）和相列不匹配（phase-mismatch）阻断导出，芯数不匹配（core-mismatch）和待确认（needs-confirmation）不阻断
+- 跳过校验导出仅由未修正的空线型阻断；页面的直接导出入口不执行校验
 
 输出预览：
 - generateOutputPreview() 筛选双拼/自动展开条目
@@ -1031,7 +1035,7 @@ UDT说明：
 | `deviceTypes` | JSON 数组，设备类型配置（含自定义） | 应用启动时自动加载 |
 | `signalTableConfig` | JSON 对象，信号拉线表接线配置 | 信号拉线表页面手动加载 |
 | `signalTableImport` | JSON 对象，信号拉线导入数据 | 信号拉线表页面手动保存 |
-| `powerCableImport` | JSON 对象（fileName, parsedAt, sheets） | 电力拉线表页面手动保存 |
+| `powerCableImport` | JSON 对象（fileName, parsedAt, sheets, cableColumn） | 电力拉线表页面手动保存 |
 
 ### 9.2 存储结构
 

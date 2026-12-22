@@ -122,7 +122,8 @@ const VALIDATION_RULES = [
     rules: [
       { desc: '三相空开期望 5 芯', detail: '3P/4P 空开期望线缆总芯数为 5（3根相线 + 1根零线 + 1根地线）。解析线型后的实际芯数 ≠ 5 则报错。' },
       { desc: '单相空开期望 3 芯', detail: '1P/2P 空开期望线缆总芯数为 3（1根相线 + 1根零线 + 1根地线）。解析线型后的实际芯数 ≠ 3 则报错。' },
-      { desc: '线型解析', detail: '从备注列（线型文本）中解析电缆型号、芯数、线径。支持多段拼接（如 "YJV 5*16mm²+BVR 1*16mm²"），各段芯数累加为总芯数。' },
+      { desc: '线型解析', detail: '从所选线型列解析电缆型号、芯数和线径。支持多段拼接（如 "YJV 5*16mm²+BVR 1*16mm²"），各段芯数累加为总芯数。' },
+      { desc: '单电流表', detail: 'DCP 等只有 R 电流列的负载表按线型芯数展开，不执行交流相数与期望芯数校验。' },
       { desc: '双拼线计算', detail: '含「双拼」的线型，芯数按双拼根数展开后计算（如三相双拼展开为 *4 = 4芯 + 1接地 = 5芯）。' },
     ],
   },
@@ -131,7 +132,7 @@ const VALIDATION_RULES = [
     category: 'empty-linetype',
     severity: 'error',
     rules: [
-      { desc: '阻断性错误', detail: '线型（备注列）为空时，该条目为阻断性错误，必须补充线型后才能导出。' },
+      { desc: '阻断性错误', detail: '所选列线型为空时，该条目为阻断性错误，必须补充线型后才能通过校验导出。' },
       { desc: '跳过规则', detail: '以下情况允许线型为空：① 设备名含 SPARE（预留点位）；② STS/UPS/MP 设备且无其他同名条目时（盘柜跳线）。' },
       { desc: '修正方式', detail: '在校验结果表格的「修正后线型」列中填入正确线型，然后点击「应用修正并重新校验」。' },
     ],
@@ -162,7 +163,7 @@ const VALIDATION_RULES = [
     category: null,
     severity: 'info',
     rules: [
-      { desc: '以线型为准', detail: '点击「跳过校验导出」时，直接使用备注列中的线型文本导出，忽略所有 P/RST 相数不匹配和芯数不匹配的问题。' },
+      { desc: '以线型为准', detail: '点击「跳过校验导出」时，使用当前已确认的线型导出，忽略 P/RST 相数不匹配和芯数不匹配的问题。' },
       { desc: '空线型仍阻断', detail: '即使跳过校验，线型为空的条目仍然阻断导出，必须先补充线型。' },
       { desc: '建议', detail: '跳过校验前请确认所有相数和芯数问题已检查完毕，避免导出不符合规范的数据。' },
     ],
@@ -398,7 +399,7 @@ export const ValidationTable = ({ validation, panels, onConfirm, onRevalidate, f
 
       const correctedLineType = sourceData[rowIdx]?.[COL.CORRECTED]?.trim();
       if (correctedLineType) {
-        row.remark = correctedLineType;
+        row.cableLineType = correctedLineType;
       }
 
       if (issue.category === 'phase-mismatch') {
