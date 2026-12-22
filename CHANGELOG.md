@@ -2,7 +2,9 @@
 
 ## 未发布
 
-## v1.13.1
+## v1.13.1（2026-12-22）
+
+Windows x64 安装版与便携版见 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.13.1)。[Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.13.1) 提供便携版，安装版通过 GitHub 下载。
 
 - 修复清除电力负载表后，顶部导出可能继续使用上一份校验结果的问题。
 - 修复电力拉线表预览中公式单元格显示为空的问题，公式保留计算结果。
