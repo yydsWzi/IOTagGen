@@ -449,6 +449,12 @@ export const ValidationTable = ({ validation, panels, onConfirm, onRevalidate, f
   useEffect(() => {
     if (forceExportRef) {
       (forceExportRef as any).current = handleForceExport;
+      return () => {
+        // 组件卸载后不能让父页全局导出继续调用旧表格闭包。
+        if ((forceExportRef as any).current === handleForceExport) {
+          (forceExportRef as any).current = null;
+        }
+      };
     }
   }, [handleForceExport, forceExportRef]);
 

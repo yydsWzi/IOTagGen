@@ -144,6 +144,8 @@ export const PowerCablePage = () => {
 
   // ─── 清除导入 ───────────────────────────────────────────
   const handleClearImport = useCallback(() => {
+    // 清除后必须撤销校验表暴露的导出回调，避免全局导出再次使用旧负载数据。
+    (forceExportRef as any).current = null;
     setImportResult(null);
     setPendingSource(null);
     setConfirmedSource(null);

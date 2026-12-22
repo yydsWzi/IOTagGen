@@ -736,6 +736,7 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-orange-400 mb-2">使用流程</h4>
                     <ol className="text-gray-400 text-xs mt-2 space-y-1 list-decimal list-inside">
                       <li>点击上传区域，选择电力负载表 Excel 文件</li>
+                      <li>生成后可点击导入区的「清除」或使用顶部「重置」，再导入其他负载表；全局导出会始终对应当前这份数据</li>
                       <li>所有盘柜工作表的表头和列顺序必须一致。核对推荐列及样例，确认一次后应用于整个工作簿。旧表的备注列可手动选用，空值保持为空</li>
                       <li>系统自动解析文件名，去除日期部分作为导出文件名默认值（可手动修改）</li>
                       <li>在预览区域查看各盘柜解析结果。可在导入区重新选择线型列，应用后需要重新校验</li>
@@ -791,7 +792,7 @@ const HelpPage = () => {
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• <strong>三相空开（3P/4P）</strong>：期望 5 芯（3根相线 + 1根零线 + 1根地线）</li>
                       <li>• <strong>单相空开（1P/2P）</strong>：期望 3 芯（1根相线 + 1根零线 + 1根地线）</li>
-                      <li>• <strong>DCP 单电流表</strong>：R 按电流预览，保留原空开编号并按线型芯数展开。颜色、号码管和两端接线需按项目图纸填写</li>
+                      <li>• <strong>DCP 单电流表</strong>：保留原空开编号，优先按线型芯数展开。无线型或无法解析芯数时，1P/2P 展开 3 行，3P/4P 展开 5 行。颜色、号码管和两端接线沿用交流生成规则。普通设备和名称含 DC 或 DC24V 的盘柜条目使用 P/N/PE 号码管后缀，带盘柜标识且无直流标记的条目沿用交流后缀。SPARE 的线型留空，同样按 P 数展开并生成接线</li>
                       <li>• STS/UPS/MP 设备且 R/S/T 全空时视为盘柜跳线，允许特殊处理</li>
                     </ul>
                   </div>

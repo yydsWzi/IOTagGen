@@ -2,6 +2,12 @@
 
 ## 未发布
 
+## v1.13.1
+
+- 修复清除电力负载表后，顶部导出可能继续使用上一份校验结果的问题。
+- 修复电力拉线表预览中公式单元格显示为空的问题，公式保留计算结果。
+- DCP 电力拉线表生成颜色、号码管和两端接线。普通直流设备使用 P/N/PE 号码管后缀，带盘柜标识且无直流标记的条目沿用交流后缀。缺少有效线型时按空开 P 数展开，SPARE 预留回路也照常展开并生成接线。
+
 ## v1.13.0（2026-12-22）
 
 提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.13.0) · [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.13.0)

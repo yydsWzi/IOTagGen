@@ -55,6 +55,18 @@ const COL_WIDTHS = [
   { wch: 14 },  // K: 备注
 ];
 
+// DCP 编号只是盘柜标识。只有独立的 DC 或 DC24V 标记才表示直流支路。
+const POWER_PANEL_MARK = /(?:^|[^A-Z0-9])(?:(?:DCP|UMP|UDP)(?:-?\d+)?|(?:(?:UMP|UDP)\d+){2})(?![A-Z0-9])|盘柜|\bPANEL\b/i;
+const DC_MARK = /(?:^|[^A-Z0-9])(?:DC(?:[\s-]*24[\s-]*V)?|24[\s-]*V[\s-]*DC)(?![A-Z0-9])/i;
+const normalizePanelLabel = (name: string) => name.normalize('NFKC').trim().toUpperCase().replace(/[\s_-]+/g, '-');
+
+function usesDcWiring(device: string, panelName: string): boolean {
+  const normalized = normalizePanelLabel(device);
+  const panelLabel = normalizePanelLabel(panelName);
+  const hasPanelLabel = panelLabel !== '' && normalized.includes(panelLabel);
+  return !(hasPanelLabel || POWER_PANEL_MARK.test(normalized)) || DC_MARK.test(normalized);
+}
+
 // ─── 样式 ─────────────────────────────────────────────────
 
 const borderStyle = {
@@ -102,13 +114,10 @@ const wireTypeStyle: Partial<XLSX.CellStyle> = {
 /** 设置单元格 */
 function setCell(ws: XLSX.WorkSheet, r: number, c: number, value: string | number, style: Partial<XLSX.CellStyle>, formula?: string) {
   const addr = XLSX.utils.encode_cell({ r, c });
-  if (formula) {
-    // SheetJS 的 f 字段不应包含前导 =，否则 Excel 无法识别为公式
-    const cleanFormula = formula.replace(/^=/, '');
-    ws[addr] = { f: cleanFormula, t: 's', s: style as XLSX.CellStyle };
-  } else {
-    ws[addr] = { v: value, t: typeof value === 'number' ? 'n' : 's', s: style as XLSX.CellStyle };
-  }
+  const cell: XLSX.CellObject = { v: value, t: typeof value === 'number' ? 'n' : 's', s: style as XLSX.CellStyle };
+  // 没有缓存值的公式在不重算的预览中会显示为空白。
+  if (formula) cell.f = formula.replace(/^=/, '');
+  ws[addr] = cell;
 }
 
 /** 给合并区域内所有单元格补上边框 */
@@ -192,7 +201,7 @@ class CableRowWriter {
   private endRow: number;
 
   // 各列数据（由外部设置）
-  serial = '';
+  serial: string | number;
   serialFormula = '';
   wireNoFormula = '';
   deviceName = '';
@@ -210,6 +219,7 @@ class CableRowWriter {
   remark = '';
   poles: number | null = null;
   singleCurrent = false;
+  dcWiring = false;
 
   constructor(
     ws: XLSX.WorkSheet,
@@ -223,7 +233,7 @@ class CableRowWriter {
     this.startRow = startRow;
     this.coreCount = coreCount;
     this.endRow = startRow + coreCount - 1;
-    this.serial = String(serial);
+    this.serial = serial;
   }
 
   /**
@@ -235,7 +245,7 @@ class CableRowWriter {
    */
   write(): number {
     // -- A-F 列：合并写入（序列/设备名称/线号/线型/起点/终点） --
-    const mergedCols: { c: number; value: string; wrap?: boolean; formula?: string }[] = [
+    const mergedCols: { c: number; value: string | number; wrap?: boolean; formula?: string }[] = [
       { c: COL.SERIAL, value: this.serial, formula: this.serialFormula },
       { c: COL.DEVICE, value: this.deviceName },
       { c: COL.WIRE_NO, value: this.wireNo, formula: this.wireNoFormula },
@@ -245,7 +255,7 @@ class CableRowWriter {
     ];
 
     for (const { c, value, wrap, formula } of mergedCols) {
-      const cellValue = wrap ? value.replace(/\+/g, '+\n') : value;
+      const cellValue = wrap && typeof value === 'string' ? value.replace(/\+/g, '+\n') : value;
       const cellStyle = wrap ? wireTypeStyle : dataStyle;
       setCell(this.ws, this.startRow, c, cellValue, cellStyle, formula);
       if (this.coreCount > 1) {
@@ -255,7 +265,7 @@ class CableRowWriter {
     }
 
     // -- G-K 列：非合并，按芯数逐行写入 --
-    const isThreePhase = this.coreCount === 5;
+    const isThreePhase = !this.dcWiring && this.coreCount === 5;
     const er = this.startRow + 1; // 起始行的 Excel 1-based 行号
 
     // 颜色文本
@@ -266,47 +276,41 @@ class CableRowWriter {
     // 号码管后缀
     const tubeSuffixes = isThreePhase
       ? [' A', ' B', ' C', ' N', ' PE']
-      : [' L', ' N', ' PE'];
+      : [this.dcWiring ? ' P' : ' L', ' N', ' PE'];
 
-    // 起点接线（返回 { value, formula }，formula 为空时写纯文本）
-    const getStartConn = (lineIdx: number): { value: string; formula: string } => {
-      if (isThreePhase) {
-        if (this.poles === 4) {
-          if (lineIdx < 4) return { value: '', formula: `=$E${er}&":${[2,4,6,8][lineIdx]}"` };
-          return { value: '', formula: `="PE:"&VALUE(MID(E${er},2,LEN(E${er})-1))` };
-        }
-        if (lineIdx < 3) return { value: '', formula: `=$E${er}&":${[2,4,6][lineIdx]}"` };
-        return lineIdx === 3
-          ? { value: '', formula: `="N:"&VALUE(MID(E${er},2,LEN(E${er})-1))` }
-          : { value: '', formula: `="PE:"&VALUE(MID(E${er},2,LEN(E${er})-1))` };
+    const breakerTerminalCount = isThreePhase ? (this.poles === 4 ? 4 : 3) : (this.poles === 2 ? 2 : 1);
+    const getStartConn = (lineIdx: number) => {
+      if (lineIdx < breakerTerminalCount) {
+        const suffix = `:${(lineIdx + 1) * 2}`;
+        return { value: this.start + suffix, formula: `$E${er}&"${suffix}"` };
       }
-      if (this.poles === 2) {
-        if (lineIdx < 2) return { value: '', formula: `=$E${er}&":${[2,4][lineIdx]}"` };
-        return { value: '', formula: `="PE:"&VALUE(MID(E${er},2,LEN(E${er})-1))` };
-      }
-      if (lineIdx === 0) return { value: '', formula: `=$E${er}&":2"` };
-      return lineIdx === 1
-        ? { value: '', formula: `="N:"&VALUE(MID(E${er},2,LEN(E${er})-1))` }
-        : { value: '', formula: `="PE:"&VALUE(MID(E${er},2,LEN(E${er})-1))` };
-    };
-
-    // 终点接线（全部为公式）
-    const getEndConnFormula = (lineIdx: number): string => {
-      if (isThreePhase) {
-        if (lineIdx < 4) return `=$B${er}&" X1:${lineIdx + 1}"`;
-        return `=$B${er}&" PE"`;
-      }
-      if (lineIdx < 2) return `=$B${er}&" X1:${lineIdx + 1}"`;
-      return `=$B${er}&" PE"`;
+      const bus = breakerTerminalCount === (isThreePhase ? 3 : 1) && lineIdx === breakerTerminalCount ? 'N:' : 'PE:';
+      const startCell = `E${er}`;
+      const numberOffset = /^QU/i.test(this.start) ? 2 : 1;
+      const breakerNumber = this.start.slice(numberOffset);
+      const value = bus + (this.singleCurrent && !/^\d+$/.test(breakerNumber) ? this.start : Number(breakerNumber));
+      const numberFormula = this.singleCurrent
+        ? `IFERROR(VALUE(MID(${startCell},IF(UPPER(LEFT(${startCell},2))="QU",3,2),LEN(${startCell}))),${startCell})`
+        : `VALUE(MID(${startCell},2,LEN(${startCell})-1))`;
+      return { value, formula: `"${bus}"&${numberFormula}` };
     };
 
     for (let i = 0; i < this.coreCount; i++) {
       const r = this.startRow + i;
-      const sc = this.singleCurrent ? { value: '', formula: '' } : getStartConn(i);
-      setCell(this.ws, r, COL.COLOR, this.singleCurrent ? '' : colors[i] || '', dataStyle);
-      setCell(this.ws, r, COL.TUBE_NO, '', leftAlignStyle, this.singleCurrent ? '' : `=$B${er}&"${tubeSuffixes[i] || ''}"`);
-      setCell(this.ws, r, COL.START_CONN, sc.value, leftAlignStyle, sc.formula);
-      setCell(this.ws, r, COL.END_CONN, '', leftAlignStyle, this.singleCurrent ? '' : getEndConnFormula(i));
+      if (this.singleCurrent && i >= tubeSuffixes.length) {
+        setCell(this.ws, r, COL.COLOR, '', dataStyle);
+        setCell(this.ws, r, COL.TUBE_NO, '', leftAlignStyle);
+        setCell(this.ws, r, COL.START_CONN, '', leftAlignStyle);
+        setCell(this.ws, r, COL.END_CONN, '', leftAlignStyle);
+      } else {
+        const startConn = getStartConn(i);
+        const tubeSuffix = tubeSuffixes[i] || '';
+        const endSuffix = i < (isThreePhase ? 4 : 2) ? ` X1:${i + 1}` : ' PE';
+        setCell(this.ws, r, COL.COLOR, colors[i] || '', dataStyle);
+        setCell(this.ws, r, COL.TUBE_NO, this.deviceName + tubeSuffix, leftAlignStyle, `$B${er}&"${tubeSuffix}"`);
+        setCell(this.ws, r, COL.START_CONN, startConn.value, leftAlignStyle, startConn.formula);
+        setCell(this.ws, r, COL.END_CONN, this.deviceName + endSuffix, leftAlignStyle, `$B${er}&"${endSuffix}"`);
+      }
       setCell(this.ws, r, COL.REMARK, '', dataStyle);
     }
 
@@ -383,7 +387,10 @@ function generateCableSheet(panel: PowerPanelSheet): XLSX.WorkSheet {
         }
       }
     }
-    const coreCount = singleCurrent ? Math.max(1, parseCableType(lineType)?.totalCores ?? 0) : getRowCoreCount(row);
+    // 单电流表没有 S/T 列。线型缺失时（含 SPARE）按 P 数展开。
+    const cableCores = singleCurrent ? parseCableType(lineType)?.totalCores : undefined;
+    const coreCount = !singleCurrent ? getRowCoreCount(row)
+      : cableCores || getBreakerInfo(row.poles, '', '', '').expectedCores || 1;
 
     // 生成序列号公式：=MAX($A$2:A{prevRow})+1（引用到前一个数据块末尾，Excel 1-based 行号）
     const prevExcelRow = dataRow; // 前一行的 0-based 行号 = Excel 行号
@@ -397,12 +404,15 @@ function generateCableSheet(panel: PowerPanelSheet): XLSX.WorkSheet {
     writer.deviceName = row.device || '';
     writer.wireType = lineType;
     writer.serialFormula = serialFormula;
+    writer.wireNo = `P${String(serialNum).padStart(3, '0')}`;
     writer.wireNoFormula = wireNoFormula;
-    if (singleCurrent) writer.start = row.name;
-    else writer.startFormula = `"Q"&TEXT(A${currentExcelRow},"00")`;
+    writer.start = singleCurrent ? row.name : `Q${String(serialNum).padStart(2, '0')}`;
+    if (!singleCurrent) writer.startFormula = `"Q"&TEXT(A${currentExcelRow},"00")`;
+    writer.end = writer.deviceName;
     writer.endFormula = `=$B${currentExcelRow}`;
     writer.poles = row.poles;
     writer.singleCurrent = singleCurrent;
+    writer.dcWiring = singleCurrent && usesDcWiring(writer.deviceName, panel.meta.panelName);
     const deviceStartRow = dataRow;
     dataRow = writer.write();
     if (row.cancelled) {
@@ -461,10 +471,6 @@ export function generatePowerCableWorkbook(panels: PowerPanelSheet[]): XLSX.Work
     const sheetName = (panel.meta.panelName || `Sheet${panels.indexOf(panel) + 1}`).substring(0, 31);
     XLSX.utils.book_append_sheet(wb, sheet, sheetName);
   }
-
-  // 强制 Excel 打开时重新计算所有公式（SheetJS 写出时不带缓存值）
-  if (!wb.Workbook) wb.Workbook = {};
-  (wb.Workbook as any).CalcPr = { fullCalcOnLoad: true };
 
   return wb;
 }
