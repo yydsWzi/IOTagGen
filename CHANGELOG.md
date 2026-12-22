@@ -2,7 +2,9 @@
 
 ## 未发布
 
-## v1.13.0
+## v1.13.0（2026-12-22）
+
+提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.13.0) · [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.13.0)
 
 - 电力拉线表支持 DCP 单电流负载表，读取完整盘柜名称并保留源空开编号。
 - 导入时确认一个全局线型列，要求各盘柜工作表的表头和列顺序一致。备注只在手动指定时用作线型来源。

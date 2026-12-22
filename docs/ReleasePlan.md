@@ -75,3 +75,5 @@ v1.11.0 的正式产物位于 `dist/release-v1.11.0/publish/`。`PLC IO工具 1.
 v1.11.1 的正式产物位于 `dist/release-v1.11.1/publish/`。`PLC IO工具 1.11.1.exe` 为便携版，`PLC IO工具 Setup 1.11.1.exe` 为安装版。桌面快捷方式继续指向 `dist/electron/PLC IO工具.exe`。
 
 v1.12.0 的正式产物位于 `dist/release-v1.12.0/publish/`。`PLC IO工具 1.12.0.exe` 为便携版，`PLC IO工具 Setup 1.12.0.exe` 为安装版。桌面快捷方式继续指向 `dist/electron/PLC IO工具.exe`。
+
+v1.13.0 的正式产物位于 `dist/release-v1.13.0/publish/`。`IOTagGen-1.13.0-Portable.exe` 为便携版，`IOTagGen-1.13.0-Setup.exe` 为安装版。两个平台使用同一构建。桌面快捷方式继续指向 `dist/electron/PLC IO工具.exe`。
