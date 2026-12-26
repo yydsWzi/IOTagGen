@@ -2,7 +2,9 @@
 
 ## 未发布
 
-## v1.14.0
+## v1.14.0（2026-12-26）
+
+Windows x64 安装版与便携版可从 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.14.0) 或 [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.14.0) 下载。
 
 - 信号拉线表提供内嵌 Excel 式的 IO 端子对照表，分别配置 DI、DO、AI、AO 的正负信号端与 TB 编号，支持全屏编辑、续编和复制粘贴。
 - IO 端子对照表中的 AI、AO 每点依次显示 24V、+、-、0V 四个接线端。
@@ -52,7 +54,7 @@ Windows x64 安装版与便携版见 [GitHub Release](https://github.com/yydsWzi
 
 提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.10.1)
 
-2026-12-14 同步至 Gitee，提供同一构建的两个 EXE。 [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.10.1)
+2026-12-14 同步至 Gitee。自 2026-12-26 起，[Gitee 发行页](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.10.1) 提供同版本的 GitHub 下载链接。
 
 - 按工程符号表校正 STEP7 主用编号。EQ/SEI 使用 DB131、外层 FC131、内部 FC130，UDT 工具将旧 DB11 和 DB130 迁移至 DB131。
 - 通讯点表支持普通 DET 扩展至 DB99。风机、门禁和广播分别使用 DB211、DB212、DB213，扩展使用共享预留 DB214–219。
