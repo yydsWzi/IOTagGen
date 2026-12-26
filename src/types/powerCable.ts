@@ -50,6 +50,8 @@ export interface PowerLoadRow {
   breakerParams: string;
   /** 备注 */
   remark: string;
+  /** 独立于线型的设备备注。空字符串表示合并后留空，缺省时沿用原备注列布局。 */
+  outputRemark?: string;
   /** 确认的源线型列或用户修正值。 */
   cableLineType?: string;
   /** 输出线型覆盖（用户在预览中手动修改后的线型，导出时优先使用） */
@@ -82,6 +84,7 @@ export interface PowerCableSourceSheet {
   sourceName: string;
   headers: ReadonlyMap<number, string>;
   columnValues: ReadonlyMap<number, string[]>;
+  remarkColumn?: number;
 }
 
 /** 完整导入结果 */

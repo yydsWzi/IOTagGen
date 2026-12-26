@@ -17,6 +17,7 @@ interface Core {
   sourceTag?: string;
   label: string;
   terminal: string;
+  terminalKind?: ImportedIODetail['ioType'];
   shielded: boolean;
   bridgeTerminal?: string;
   blank?: boolean;
@@ -283,6 +284,7 @@ export function planSignalCables(
           return {
             key: slot, suffix: slot, label: '', shielded: false,
             terminal: terminal(point, fallbackGreen ? 'NC' : 'NO'),
+            terminalKind: direct || fallbackGreen ? undefined : 'DO',
             supplyFeed: item ? (direct ? terminal(point, 'COM') : baseOf(point) + '+') : undefined,
           };
         }), supplyCore('0V', ground)];
@@ -306,12 +308,13 @@ export function planSignalCables(
         const sharedDO = doCommon && actual.filter(({ point }) => point.ioType === 'DO').length > 1;
         const contacts = relay.groups[0];
         for (const { point, suffix, sourceTag } of actual) {
+          const directRelay = point.ioType === 'DO' && relay.mode === 'relay-base';
           const add = (role: string, terminal: string, shielded = false, tagSuffix = suffix, label = role, bridgeTerminal?: string) => {
             cores.push({ key: `${point.ioType}:${nameKey(tagSuffix)}:${role}`, suffix: tagSuffix,
-              sourceTag: tagSuffix === suffix ? sourceTag : undefined, label, terminal, shielded, bridgeTerminal });
+              sourceTag: tagSuffix === suffix ? sourceTag : undefined, label, terminal, shielded, bridgeTerminal,
+              terminalKind: directRelay || role === 'NC' ? undefined : point.ioType });
           };
           const base = point.terminalBase.trim().replace(/\s*[+\-−]$/, '');
-          const directRelay = point.ioType === 'DO' && relay.mode === 'relay-base';
           const green = name === 'LAU' && nameKey(suffix) === '_Y' &&
             !actual.some(item => item.point.ioType === 'DO' && nameKey(item.suffix) === '_G');
           if (!base && !directRelay) throw new Error(`${source(point)}：H 列缺少端子基号。`);

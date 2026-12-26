@@ -45,6 +45,10 @@ html.app-busy body * {
   cursor: wait !important;
 }
 
+.terminal-mapping-grid .handsontable .terminal-mapping-group-end {
+  border-bottom: 2px solid #64748b;
+}
+
 .point-check-grid .handsontable td.point-check-row-missing {
   background: #fff7ed !important;
 }

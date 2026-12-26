@@ -13,32 +13,12 @@ import { getBreakerInfo, generatePullSheetLineType, parseCableType } from './Cab
 import type { BreakerType } from './CableTypeParser';
 import { generatePowerCableTableInstructionsSheet } from '../sheets/PowerCableTableInstructions';
 import { generatePowerCableOverviewSheet } from '../sheets/PowerCableOverview';
-import { applyExcelCellStrikethrough } from './ExcelCellUtils';
+import { applyExcelCellStrikethrough, isExcelCellNonEmpty } from './ExcelCellUtils';
+import { POWER_CABLE_COLUMNS as COL, POWER_CABLE_HEADERS } from '../template/WorkbookTemplateContract';
 
 // ─── 常量 ─────────────────────────────────────────────────
 
-/** 拉线表 11 列表头 */
-const CABLE_SHEET_HEADERS = ['序列', '设备名称', '线号', '线型', '起点', '终点', '颜色', '号码管', '起点接线', '终点接线', '备注'];
-
-/** 列索引枚举 */
-const COL = {
-  SERIAL: 0,      // A: 序列
-  DEVICE: 1,      // B: 设备名称
-  WIRE_NO: 2,     // C: 线号
-  WIRE_TYPE: 3,   // D: 线型
-  START: 4,       // E: 起点
-  END: 5,         // F: 终点
-  COLOR: 6,       // G: 颜色
-  TUBE_NO: 7,     // H: 号码管
-  START_CONN: 8,  // I: 起点接线
-  END_CONN: 9,    // J: 终点接线
-  REMARK: 10,     // K: 备注
-} as const;
-
-const TOTAL_COLS = 11;
-
-/** 不参与芯数展开合并的列索引（颜色、号码管、起点接线、终点接线、备注） */
-const NO_MERGE_COLS = new Set([COL.COLOR, COL.TUBE_NO, COL.START_CONN, COL.END_CONN, COL.REMARK]);
+const TOTAL_COLS = POWER_CABLE_HEADERS.length;
 
 /** 列宽 */
 const COL_WIDTHS = [
@@ -107,6 +87,11 @@ const wireTypeStyle: Partial<XLSX.CellStyle> = {
   font: { name: 'Arial', sz: 10 },
   alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
   border: borderStyle,
+};
+
+const remarkStyle: Partial<XLSX.CellStyle> = {
+  ...dataStyle,
+  alignment: { ...dataStyle.alignment, wrapText: true },
 };
 
 // ─── 底层工具函数 ─────────────────────────────────────────
@@ -216,7 +201,7 @@ class CableRowWriter {
   tubeNo = '';
   startConn = '';
   endConn = '';
-  remark = '';
+  remark?: string;
   poles: number | null = null;
   singleCurrent = false;
   dcWiring = false;
@@ -236,10 +221,21 @@ class CableRowWriter {
     this.serial = serial;
   }
 
+  private writeDeviceCell(c: number, value: string | number, style: Partial<XLSX.CellStyle>, formula?: string) {
+    for (let r = this.startRow; r <= this.endRow; r++) {
+      const address = XLSX.utils.encode_cell({ r, c });
+      const cell = this.ws[address];
+      if (cell?.f || isExcelCellNonEmpty(cell)) throw new Error(`电力拉线表单元格 ${address} 已有内容，无法导出。`);
+    }
+    if (this.coreCount > 1) this.merges.push({ s: { r: this.startRow, c }, e: { r: this.endRow, c } });
+    setCell(this.ws, this.startRow, c, value, style, formula);
+    if (this.coreCount > 1) fillMergeBorders(this.ws, this.startRow, c, this.endRow, c);
+  }
+
   /**
    * 写入一行拉线数据到 Sheet
    * - A-F 列（序列/设备名称/线号/线型/起点/终点）按芯数展开合并
-   * - G-K 列（颜色/号码管/起点接线/终点接线/备注）不合并，每芯一行
+   * - G:J 列逐芯写入。源备注独立于线型时，K 列与设备名称使用相同的合并范围。
    *
    * @returns 写入后的下一行行号
    */
@@ -257,14 +253,11 @@ class CableRowWriter {
     for (const { c, value, wrap, formula } of mergedCols) {
       const cellValue = wrap && typeof value === 'string' ? value.replace(/\+/g, '+\n') : value;
       const cellStyle = wrap ? wireTypeStyle : dataStyle;
-      setCell(this.ws, this.startRow, c, cellValue, cellStyle, formula);
-      if (this.coreCount > 1) {
-        this.merges.push({ s: { r: this.startRow, c }, e: { r: this.endRow, c } });
-        fillMergeBorders(this.ws, this.startRow, c, this.endRow, c);
-      }
+      this.writeDeviceCell(c, cellValue, cellStyle, formula);
     }
+    if (this.remark !== undefined) this.writeDeviceCell(COL.REMARK, this.remark, remarkStyle);
 
-    // -- G-K 列：非合并，按芯数逐行写入 --
+    // -- G:J 按芯数逐行写入 --
     const isThreePhase = !this.dcWiring && this.coreCount === 5;
     const er = this.startRow + 1; // 起始行的 Excel 1-based 行号
 
@@ -311,7 +304,7 @@ class CableRowWriter {
         setCell(this.ws, r, COL.START_CONN, startConn.value, leftAlignStyle, startConn.formula);
         setCell(this.ws, r, COL.END_CONN, this.deviceName + endSuffix, leftAlignStyle, `$B${er}&"${endSuffix}"`);
       }
-      setCell(this.ws, r, COL.REMARK, '', dataStyle);
+      if (this.remark === undefined) setCell(this.ws, r, COL.REMARK, '', dataStyle);
     }
 
     return this.endRow + 1;
@@ -341,7 +334,7 @@ function generateCableSheet(panel: PowerPanelSheet): XLSX.WorkSheet {
   fillMergeBorders(ws, 0, 0, 0, TOTAL_COLS - 1);
 
   // ─── Row 1: 表头 A2:K2 ──────────────────────────────────
-  CABLE_SHEET_HEADERS.forEach((h, c) => {
+  POWER_CABLE_HEADERS.forEach((h, c) => {
     setCell(ws, 1, c, h, headerStyle);
   });
 
@@ -411,6 +404,7 @@ function generateCableSheet(panel: PowerPanelSheet): XLSX.WorkSheet {
     writer.end = writer.deviceName;
     writer.endFormula = `=$B${currentExcelRow}`;
     writer.poles = row.poles;
+    writer.remark = row.outputRemark;
     writer.singleCurrent = singleCurrent;
     writer.dcWiring = singleCurrent && usesDcWiring(writer.deviceName, panel.meta.panelName);
     const deviceStartRow = dataRow;

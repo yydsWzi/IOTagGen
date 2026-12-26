@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx-js-style';
 import JSZip from 'jszip';
+import type { TerminalNumberLookup } from '../../components/signalCable/terminalMapping';
 import { DETECTOR_PANEL_TEMPLATE, SIGNAL_CABLE_COLUMNS as C, SIGNAL_CABLE_HEADERS as HEADERS } from '../template/WorkbookTemplateContract';
 import { detectorDestinationFormula, isDefaultDetectorDestinationFormula, type DetectorPanelTable } from './DetectorPanelTable';
 import { getExcelCellString, restoreImportedStrikethrough } from './ExcelCellUtils';
@@ -24,8 +25,11 @@ export function getSignalCableFilename(sourceFilename: string, now = new Date())
 
 const firstDataRow = 2;
 const titleMerge = { s: { r: 0, c: 0 }, e: { r: 0, c: HEADERS.length - 1 } };
-const widths = [4, 7, 32, 12, 35, 28, 30, 10, 36, 12, 10, 16];
-const centeredColumns = new Set<number>([C.sequence, C.number, C.cable, C.core, C.remark]);
+const widths = [4, 7, 32, 12, 35, 28, 30, 10, 36, 12, 12, 10, 16];
+const centeredColumns = new Set<number>([C.sequence, C.number, C.cable, C.core, C.terminalNumber, C.remark]);
+const previousHeaders = HEADERS.filter((_, column) => column !== C.terminalNumber);
+const oldColumn = (column: number) => column > C.terminalNumber ? column - 1 : column;
+const currentColumn = (column: number) => column >= C.terminalNumber ? column + 1 : column;
 const cableTitleMarker = ' 信号拉线';
 const cableFontSize = 8;
 const address = (r: number, c: number) => XLSX.utils.encode_cell({ r, c });
@@ -79,11 +83,12 @@ const byType = (devices: SignalCableDevice[]) => {
   return samples;
 };
 
-function createSheet(title: string, revised?: XLSX.WorkSheet): XLSX.WorkSheet {
+function createSheet(title: string, revised?: XLSX.WorkSheet, previousLayout = false): XLSX.WorkSheet {
   const sheet = XLSX.utils.aoa_to_sheet([[title], [...HEADERS]]);
   sheet['!merges'] = [titleMerge];
+  const revisedColumn = (column: number) => previousLayout ? oldColumn(column) : column;
   sheet['!cols'] = widths.map((wch, column) => {
-    const { width: _width, wpx: _wpx, ...options } = revised?.['!cols']?.[column] ?? {};
+    const { width: _width, wpx: _wpx, ...options } = column === C.terminalNumber ? {} : revised?.['!cols']?.[revisedColumn(column)] ?? {};
     return { ...options, wch };
   });
   sheet['!rows'] = [{ hpt: 40 }, revised?.['!rows']?.[1] ?? { hpt: 22 }];
@@ -91,7 +96,8 @@ function createSheet(title: string, revised?: XLSX.WorkSheet): XLSX.WorkSheet {
     for (let col = 0; col < HEADERS.length; col += 1) {
       const key = address(row, col);
       sheet[key] ??= { t: 's', v: '' };
-      sheet[key].s = withCableFont(revised?.[key]?.s ?? {
+      const revisedStyle = col === C.terminalNumber ? undefined : revised?.[address(row, revisedColumn(col))]?.s;
+      sheet[key].s = withCableFont(revisedStyle ?? {
         ...cableStyle, font: { ...cableStyle.font, bold: true, color: { rgb: 'FFFFFF' } },
         fill: { patternType: 'solid', fgColor: { rgb: row === 0 ? '213349' : '355675' } },
         alignment: { horizontal: 'center', vertical: 'center', wrapText: false },
@@ -117,9 +123,9 @@ function createInstructionsSheet(): XLSX.WorkSheet {
     ['拉线编号（A/B）', 'A 列为盘柜内序列。B 列由盘柜末尾序号、R 和三位序列拼接，例如 03R001。多拼线逐根编号。'],
     ['线型与芯号（D/H）', 'KVVR 为非屏蔽线，KVVRP 为屏蔽线。规格中的 2*1mm² 表示两芯、每芯 1 mm²。各根电缆的芯号独立编号。'],
     ['点位与号码管（E/I）', 'E 列标识 IO 点位。同一根电缆上连续的同一点位可合并显示。I 列为号码管标识，按对应芯线逐行核对。'],
-    ['起点与终点（F/G）', 'F 列为盘柜，G 列为设备侧。结合 J、K 列确认每根芯线两端的实际接线位置。'],
-    ['端子接线（J/K）', 'J 列为盘柜侧端子或继电器触点，K 列为设备侧端子。K 列为空时，按设备接线图核实并补填。'],
-    ['柜内接线（L）', '备注可能列出柜内短接、公共端及报警灯供电要求。接线前请与盘柜图核对端子和继电器触点编号。'],
+    ['起点与终点（F/G）', 'F 列为盘柜，G 列为设备侧。结合 J、L 列确认每根芯线两端的实际接线位置。'],
+    ['端子接线（J/K/L）', 'J 列为盘柜侧接线，K 列按 IO 端子对照表填写 TB 编号。DO 直连继电器底座或无匹配时留空。L 列为设备侧接线，空白时按设备接线图核实。'],
+    ['柜内接线（M）', '备注可能列出柜内短接、公共端及报警灯供电要求。接线前请与盘柜图核对端子和继电器触点编号。'],
     ['复核与修订', '结合项目 IO-List、盘柜图和设备接线图，核对线型、芯号、号码管及两端接线。修订时保留 B、E、G、I 列和备注中的公式。'],
   ];
   const sheet = XLSX.utils.aoa_to_sheet([]);
@@ -180,7 +186,8 @@ function createInstructionsSheet(): XLSX.WorkSheet {
   return sheet;
 }
 
-function appendDevice(sheet: XLSX.WorkSheet, device: SignalCableDevice, start: number, sequence: number, panel?: DetectorPanelTable, fromTitle = true) {
+function appendDevice(sheet: XLSX.WorkSheet, device: SignalCableDevice, start: number, sequence: number,
+  panel?: DetectorPanelTable, fromTitle = true, terminalNumber?: TerminalNumberLookup) {
   const merge = (column: number, from: number, to: number) => {
     if (from < to) sheet['!merges']!.push({ s: { r: from, c: column }, e: { r: to, c: column } });
   };
@@ -212,6 +219,7 @@ function appendDevice(sheet: XLSX.WorkSheet, device: SignalCableDevice, start: n
       const markerSuffix = core.label ? ' ' + core.label : '';
       text(C.marker, tag + markerSuffix, `${ref(C.tag, activeTagRow)}&${quote(markerSuffix)}`);
       text(C.originTerminal, core.terminal);
+      if (core.terminalKind && terminalNumber) text(C.terminalNumber, terminalNumber(core.terminalKind, core.terminal));
     }
     if (!previous || previous.segment !== core.segment) {
       for (const col of cableColumns) merge(col, activeCableRow, row - 1);
@@ -269,7 +277,8 @@ function appendDevice(sheet: XLSX.WorkSheet, device: SignalCableDevice, start: n
   return usedSegments;
 }
 
-export function appendSignalExamples(workbook: XLSX.WorkBook, group: string, cases: Array<{ label: string; devices: SignalCableDevice[] }>) {
+export function appendSignalExamples(workbook: XLSX.WorkBook, group: string, cases: Array<{ label: string; devices: SignalCableDevice[] }>,
+  terminalNumber?: TerminalNumberLookup) {
   const uniqueCases = new Map<string, (typeof cases)[number]>();
   for (const example of cases) {
     const key = example.devices.length
@@ -290,7 +299,7 @@ export function appendSignalExamples(workbook: XLSX.WorkBook, group: string, cas
     mergeExampleHeading(sheet, row);
     row++;
     for (const device of example.devices) {
-      sequence += appendDevice(sheet, device, row, sequence, undefined, false);
+      sequence += appendDevice(sheet, device, row, sequence, undefined, false, terminalNumber);
       row += device.cores.length;
     }
   }
@@ -302,7 +311,7 @@ function mergeExampleHeading(sheet: XLSX.WorkSheet, row: number) {
   sheet['!merges']!.push({ s: { r: row, c: 0 }, e: { r: row, c: HEADERS.length - 1 } });
 }
 
-function sampleSheets(devices: SignalCableDevice[], panel?: DetectorPanelTable, legacy = false) {
+function sampleSheets(devices: SignalCableDevice[], panel?: DetectorPanelTable, terminalNumber?: TerminalNumberLookup, legacy = false) {
   const workbook = XLSX.utils.book_new();
   const groups = new Map<string, { sheet: XLSX.WorkSheet; name: string; row: number; sequence: number }>();
   const entries = [...byType(devices)].map(([key, device]) => {
@@ -317,15 +326,15 @@ function sampleSheets(devices: SignalCableDevice[], panel?: DetectorPanelTable, 
       groups.set(label, group);
     }
     const start = group.row;
-    group.sequence += appendDevice(group.sheet, device, start, group.sequence, panel, legacy);
+    group.sequence += appendDevice(group.sheet, device, start, group.sequence, panel, legacy, terminalNumber);
     group.row += device.cores.length;
     return { key, device, sheet: group.sheet, name: group.name, start, end: group.row - 1 };
   });
   return { workbook, entries };
 }
 
-export function buildSignalSample(devices: SignalCableDevice[], panel?: DetectorPanelTable) {
-  const { workbook } = sampleSheets(devices, panel);
+export function buildSignalSample(devices: SignalCableDevice[], panel?: DetectorPanelTable, terminalNumber?: TerminalNumberLookup) {
+  const { workbook } = sampleSheets(devices, panel, terminalNumber);
   appendDetectorPanel(workbook, devices, panel);
   return workbook;
 }
@@ -359,16 +368,23 @@ export async function writeSignalWorkbook(workbook: XLSX.WorkBook): Promise<Arra
   return archive.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
 }
 
-function migrateFormula(formula: string, rows: Map<number, number>, sampleStart: number, groupStart: number) {
+function migrateFormula(formula: string, rows: Map<number, number>, sampleStart: number, groupStart: number, previousLayout: boolean) {
   if (formula.replace(/"(?:[^"]|"")*"/g, '').includes('!')) throw new Error('样表修订公式只支持本设备组内的引用。');
-  return formula.replace(/"(?:[^"]|"")*"|(?<![\w.])\$?[A-Z]{1,3}\$?\d+(?![\w.(])/gi, token => {
+  const shiftColumn = (column: string) => previousLayout
+    ? column.replace(/[A-Z]+/i, letters => XLSX.utils.encode_col(currentColumn(XLSX.utils.decode_col(letters.toUpperCase()))))
+    : column;
+  return formula.replace(/"(?:[^"]|"")*"|(?<![\w.])(?:\$?[A-Z]{1,3}:\$?[A-Z]{1,3}(?![\w.(])|\$?[A-Z]{1,3}\$?\d+(?![\w.(]))/gi, token => {
     if (token.startsWith('"')) return token;
-    const row = Number(token.match(/\d+$/)![0]);
-    if (row <= firstDataRow) return token;
-    const column = XLSX.utils.decode_col(token.replace(/[$\d]/g, '').toUpperCase());
+    const parts = /^(\$?[A-Z]{1,3})(\$?)(\d+)$/i.exec(token);
+    if (!parts) return token.split(':').map(shiftColumn).join(':');
+    const [, sourceColumn, absoluteRow, rowNumber] = parts;
+    const shiftedColumn = shiftColumn(sourceColumn);
+    const row = Number(rowNumber);
+    if (row <= firstDataRow) return shiftedColumn + absoluteRow + rowNumber;
+    const column = XLSX.utils.decode_col(shiftedColumn.replace('$', '').toUpperCase());
     const target = row === sampleStart + 1 && mergedColumns.some(col => col === column) ? groupStart : rows.get(row - 1);
     if (target === undefined) throw new Error(`样表公式引用 ${token}，目标设备缺少对应线芯行。`);
-    return token.replace(/\d+$/, String(target + 1));
+    return shiftedColumn + absoluteRow + (target + 1);
   });
 }
 
@@ -376,30 +392,32 @@ const editableColumns = new Set<number>([C.tag, C.destination, C.core, C.marker,
 const formulaColumns = new Set<number>([C.tag, C.destination, C.marker]);
 const valueKey = (cell: XLSX.CellObject | undefined) => cell?.f ? `=${cell.f}` : String(cell?.v ?? '');
 
-export function buildSignalWorkbooks(devices: SignalCableDevice[], revised: XLSX.WorkBook, panel?: DetectorPanelTable) {
+export function buildSignalWorkbooks(devices: SignalCableDevice[], revised: XLSX.WorkBook, panel?: DetectorPanelTable, terminalNumber?: TerminalNumberLookup) {
   const legacy = revised.SheetNames.some(name => getExcelCellString(revised.Sheets[name].A1).includes(`${cableTitleMarker}样表 · `));
-  const { entries } = sampleSheets(devices, panel, legacy);
+  const { entries } = sampleSheets(devices, panel, terminalNumber, legacy);
   const samples = new Map(entries.map(entry => {
     const sheet = revised.Sheets[entry.name];
     const range = sheet?.['!ref'] && XLSX.utils.decode_range(sheet['!ref']);
-    if (!range || range.e.r !== XLSX.utils.decode_range(entry.sheet['!ref']!).e.r || range.e.c !== HEADERS.length - 1 ||
-      !HEADERS.every((header, col) => getExcelCellString(sheet[address(1, col)]) === header) ||
+    const previousLayout = !!range && range.e.c === previousHeaders.length - 1;
+    const headers = previousLayout ? previousHeaders : HEADERS;
+    if (!range || range.e.r !== XLSX.utils.decode_range(entry.sheet['!ref']!).e.r || range.e.c !== headers.length - 1 ||
+      !headers.every((header, col) => getExcelCellString(sheet[address(1, col)]) === header) ||
       getExcelCellString(sheet[address(entry.start, C.equipment)]) !== entry.device.id ||
-      !sheet['!merges']?.some(merge => XLSX.utils.encode_range(merge) === XLSX.utils.encode_range(titleMerge))) {
+      !sheet['!merges']?.some(({ s, e }) => s.r === 0 && s.c === 0 && e.r === 0 && e.c === headers.length - 1)) {
       throw new Error(`样表「${entry.name}」与当前 IO 和接线配置不匹配，请使用本次生成的样表并保留表头及行数。`);
     }
     for (let row = entry.start; row <= entry.end; row += 1) {
       for (let col = 0; col < HEADERS.length; col += 1) {
-        if (editableColumns.has(col)) continue;
-        const cell = address(row, col);
+        if (editableColumns.has(col) || col === C.terminalNumber) continue;
+        const cell = address(row, previousLayout ? oldColumn(col) : col);
         const legacyNumber = col === C.number && sheet[cell]?.f
           === `${quote(entry.device.prefix + 'R')}&TEXT(${ref(C.sequence, row)},"000")`;
-        if (!legacyNumber && valueKey(sheet[cell]) !== valueKey(entry.sheet[cell])) {
+        if (!legacyNumber && valueKey(sheet[cell]) !== valueKey(entry.sheet[address(row, col)])) {
           throw new Error(`样表「${entry.name}」的 ${cell} 由源 IO 或接线配置生成，请在相应来源中修改后重新导出样表。`);
         }
       }
     }
-    return [entry.key, { ...entry, revised: sheet }] as const;
+    return [entry.key, { ...entry, revised: sheet, previousLayout }] as const;
   }));
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, createInstructionsSheet(), '表格说明');
@@ -411,11 +429,12 @@ export function buildSignalWorkbooks(devices: SignalCableDevice[], revised: XLSX
     else cabinetGroups.set(device.cabinet, [device]);
   }
   for (const [cabinet, list] of cabinetGroups) {
-    const sheet = createSheet(`${cabinet}${cableTitleMarker}表`, samples.get(sampleKey(list[0]))?.revised);
+    const first = samples.get(sampleKey(list[0]))!;
+    const sheet = createSheet(`${cabinet}${cableTitleMarker}表`, first.revised, first.previousLayout);
     let start = firstDataRow;
     let sequence = 1;
     for (const device of list) {
-      sequence += appendDevice(sheet, device, start, sequence, panel);
+      sequence += appendDevice(sheet, device, start, sequence, panel, true, terminalNumber);
       const sample = samples.get(sampleKey(device))!;
       const targetByCore = new Map(device.cores.map((core, i) => [core.key, start + i]));
       const rowMap = new Map<number, number>();
@@ -427,14 +446,15 @@ export function buildSignalWorkbooks(devices: SignalCableDevice[], revised: XLSX
       let planned = 0;
       let written = 0;
       for (let col = 0; col < HEADERS.length; col += 1) {
+        if (col === C.terminalNumber) continue;
         const mapping = col === C.destination ? new Map([[sample.start, start]]) : rowMap;
         for (const [from, to] of mapping) {
           if (device.cores[to - start].blank && col !== C.core) continue;
           if (headerColumns.has(col) && (from !== sample.start || to !== start)) continue;
           const key = address(to, col);
-          const sourceCell = address(from, col);
+          const sourceCell = address(from, sample.previousLayout ? oldColumn(col) : col);
           const input = sample.revised[sourceCell];
-          const baseline = sample.sheet[sourceCell];
+          const baseline = sample.sheet[address(from, col)];
           if (input?.s) {
             const style = withCableFont(input.s);
             sheet[key].s = centeredColumns.has(col) ? centerCell(style, col === C.remark) : style;
@@ -449,7 +469,7 @@ export function buildSignalWorkbooks(devices: SignalCableDevice[], revised: XLSX
           planned += 1;
           if (input?.f) {
             try {
-              sheet[key] = { ...sheet[key], f: migrateFormula(input.f, rowMap, sample.start, start), v: '' };
+              sheet[key] = { ...sheet[key], f: migrateFormula(input.f, rowMap, sample.start, start, sample.previousLayout), v: '' };
             } catch (error) {
               const core = device.cores[to - start];
               const point = col === C.destination ? '' : `，点位「${core.sourceTag ?? device.id + core.suffix}」`;
@@ -468,8 +488,14 @@ export function buildSignalWorkbooks(devices: SignalCableDevice[], revised: XLSX
         }
       }
       if (planned !== written) throw new Error(`设备「${device.id}」的样表写入数量与计划不一致。`);
-      for (const merge of sample.revised['!merges'] ?? []) {
+      for (const original of sample.revised['!merges'] ?? []) {
+        const merge = sample.previousLayout ? {
+          s: { ...original.s, c: currentColumn(original.s.c) }, e: { ...original.e, c: currentColumn(original.e.c) },
+        } : original;
         if (merge.e.r < sample.start || merge.s.r > sample.end || merge.e.c >= HEADERS.length) continue;
+        if (merge.s.c <= C.terminalNumber && merge.e.c >= C.terminalNumber) {
+          throw new Error(`样表「${sample.name}」的合并区域 ${XLSX.utils.encode_range(original)} 与自动生成的端子编号列冲突。`);
+        }
         if (merge.s.r < sample.start || merge.e.r > sample.end) {
           throw new Error(`样表「${sample.name}」的合并区域 ${XLSX.utils.encode_range(merge)} 跨越了设备区块。`);
         }
@@ -486,7 +512,8 @@ export function buildSignalWorkbooks(devices: SignalCableDevice[], revised: XLSX
             if (r === target.s.r && c === target.s.c) continue;
             const cell = address(r, c);
             const fromRow = merge.s.r + r - target.s.r;
-            if (valueKey(sample.revised[address(fromRow, c)]) || (!editableColumns.has(c) && valueKey(sheet[cell]))) {
+            if (valueKey(sample.revised[address(fromRow, sample.previousLayout ? oldColumn(c) : c)])
+              || (!editableColumns.has(c) && valueKey(sheet[cell]))) {
               throw new Error(`设备「${device.id}」的样表合并区域覆盖了 ${cell}。`);
             }
             if (c === C.tag) {

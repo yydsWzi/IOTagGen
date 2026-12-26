@@ -2,6 +2,14 @@
 
 ## 未发布
 
+## v1.14.0
+
+- 信号拉线表提供内嵌 Excel 式的 IO 端子对照表，分别配置 DI、DO、AI、AO 的正负信号端与 TB 编号，支持全屏编辑、续编和复制粘贴。
+- IO 端子对照表中的 AI、AO 每点依次显示 24V、+、-、0V 四个接线端。
+- IO 端子对照表以粗横线分隔相邻点位组。
+- 信号拉线表在起点接线后增加「端子编号」，按 IO 端子对照表填入 TB 编号。DO 直连继电器底座时留空，兼容旧版修订样表。
+- 电力拉线表使用独立线型列时，按设备展开范围合并备注列，保留源备注的换行和数值显示格式。
+
 ## v1.13.1（2026-12-22）
 
 Windows x64 安装版与便携版见 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.13.1)。[Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.13.1) 提供便携版，安装版通过 GitHub 下载。

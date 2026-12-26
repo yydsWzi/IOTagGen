@@ -3,8 +3,8 @@
  * 左侧设备接线配置，右侧导入 IO 详情表并查看统计
  */
 
-import React, { useEffect, useRef, useState } from 'react';
-import { FileSpreadsheet, Download, Upload } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FileSpreadsheet, Download, Settings2, Upload } from 'lucide-react';
 import type * as XLSX from 'xlsx-js-style';
 import { WiringDeviceConfigPanel } from '../components/WiringDeviceConfig';
 import type { WiringSettings } from '../components/WiringDeviceConfig';
@@ -18,12 +18,15 @@ import { RemarkCableDialog, type RemarkCableRequest } from '../components/Remark
 import { buildSignalSample, buildSignalWorkbooks, getSignalCableFilename, readSignalSample, writeSignalWorkbook } from '../export/tools/SignalCableWorkbook';
 import { readDetectorPanelTable, type DetectorPanelTable } from '../export/tools/DetectorPanelTable';
 import { createToolLog, downloadFile, isElectron, showSaveDialog, writeFile, type DetectorLogReference } from '../lib/electronExport';
+import { TerminalBlockTemplateDialog } from '../components/signalCable/TerminalBlockTemplateDialog';
+import { createTerminalMapping, createTerminalNumberLookup, readTerminalMapping, terminalMappingStorageKey, type TerminalMappingConfig } from '../components/signalCable/terminalMapping';
 
 type SignalPlan = ReturnType<typeof planSignalCables>;
 type SignalReport = Pick<SignalPlan, 'issues' | 'warnings' | 'conflicts'>;
 
 export const SignalTablePage: React.FC = () => {
   const deviceTypes = useConfigStore(state => state.deviceTypes);
+  const activeConfig = useConfigStore(state => state.config);
   const { source } = useSharedIO();
   const importedDetails = source?.details ?? [];
   const [isGenerating, setIsGenerating] = useState(false);
@@ -38,11 +41,32 @@ export const SignalTablePage: React.FC = () => {
   const [log, setLog] = useState<DetectorLogReference | null>(null);
   const [logError, setLogError] = useState('');
   const [result, setResult] = useState('');
+  const [terminalTemplatesOpen, setTerminalTemplatesOpen] = useState(false);
+  const [terminalMapping, setTerminalMapping] = useState(() => {
+    try {
+      const saved = localStorage.getItem(terminalMappingStorageKey);
+      if (saved) return readTerminalMapping(saved);
+    } catch { /* Leave an unreadable entry intact until the user saves a new configuration. */ }
+    return createTerminalMapping();
+  });
   const sampleInput = useRef<HTMLInputElement>(null);
   const detectorPanelInput = useRef<HTMLInputElement>(null);
   const wiringPanel = useRef<HTMLDivElement>(null);
   const detOptions = Object.entries(settings?.options ?? {}).find(([name]) => name.trim().toUpperCase() === 'DET')?.[1];
   const showDetectorPanelImport = detOptions?.useDetectorPanel || detOptions?.separateCrackerPower;
+  const { diModuleSize, doModuleSize, aiModuleSize, aoModuleSize } = activeConfig;
+  const terminalTemplatePointCounts = useMemo(() => ({
+    DI: diModuleSize, DO: doModuleSize, AI: aiModuleSize, AO: aoModuleSize,
+  }), [diModuleSize, doModuleSize, aiModuleSize, aoModuleSize]);
+  const terminalNumber = useMemo(() => createTerminalNumberLookup(terminalMapping, terminalTemplatePointCounts),
+    [terminalMapping, terminalTemplatePointCounts]);
+  const saveTerminalMapping = (next: TerminalMappingConfig) => {
+    setTerminalMapping(next);
+    try {
+      localStorage.setItem(terminalMappingStorageKey, JSON.stringify(next));
+      return true;
+    } catch { return false; }
+  };
 
   useEffect(() => {
     setSample(null);
@@ -151,8 +175,8 @@ export const SignalTablePage: React.FC = () => {
     const { devices, issues, conflicts } = plan;
     if (issues.length || conflicts.length) return '校验未通过';
     if (!devices.length) throw new Error('没有可导出的有效设备。');
-    const workbook = final && sample ? buildSignalWorkbooks(devices, sample.workbook, detectorPanel?.table)
-      : buildSignalSample(devices, detectorPanel?.table);
+    const workbook = final && sample ? buildSignalWorkbooks(devices, sample.workbook, detectorPanel?.table, terminalNumber)
+      : buildSignalSample(devices, detectorPanel?.table, terminalNumber);
     const filename = final ? getSignalCableFilename(source.file.name)
       : `信号拉线样表_${new Date().toLocaleDateString('sv-SE')}.xlsx`;
     if (!isElectron()) {
@@ -192,10 +216,19 @@ export const SignalTablePage: React.FC = () => {
     <div className="p-4 h-full overflow-auto">
       <BusyInteractionGuard active={isGenerating && !review} />
       {review && <RemarkCableDialog {...review} />}
-      <div className="mb-4 flex items-center gap-2">
-        <FileSpreadsheet className="w-5 h-5 text-orange-500" />
-        <h2 className="text-white font-bold text-lg">信号拉线表</h2>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2"><FileSpreadsheet className="w-5 h-5 text-orange-500" /><h2 className="text-white font-bold text-lg">信号拉线表</h2></div>
+        <button type="button" className={button} onClick={() => setTerminalTemplatesOpen(true)}>
+          <Settings2 size={16} />IO 端子对照表
+        </button>
       </div>
+      <TerminalBlockTemplateDialog
+        open={terminalTemplatesOpen}
+        onClose={() => setTerminalTemplatesOpen(false)}
+        modulePointCounts={terminalTemplatePointCounts}
+        config={terminalMapping}
+        onConfigChange={saveTerminalMapping}
+      />
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         {/* 左侧：设备接线配置 */}
@@ -305,7 +338,7 @@ export const SignalTablePage: React.FC = () => {
                     recordPlan(plan);
                     const { devices, issues, conflicts } = plan;
                     if (issues.length || conflicts.length) return '校验未通过';
-                    buildSignalWorkbooks(devices, workbook, detectorPanel?.table);
+                    buildSignalWorkbooks(devices, workbook, detectorPanel?.table, terminalNumber);
                     setSample({ name: file.name, workbook });
                     return '样表校验通过';
                   });

@@ -5,6 +5,14 @@ export const POWER_LOAD_HEADERS = {
   kw: 'KW', r: 'R', s: 'S', t: 'T', device: '设备', model: '开关型号', params: '开关参数', remark: '备注',
 } as const;
 
+export const POWER_CABLE_COLUMNS = {
+  SERIAL: 0, DEVICE: 1, WIRE_NO: 2, WIRE_TYPE: 3, START: 4, END: 5,
+  COLOR: 6, TUBE_NO: 7, START_CONN: 8, END_CONN: 9, REMARK: 10,
+} as const;
+export const POWER_CABLE_HEADERS = [
+  '序列', '设备名称', '线号', '线型', '起点', '终点', '颜色', '号码管', '起点接线', '终点接线', '备注',
+] as const;
+
 /**
  * IO workbook structure contract. Column indexes are zero-based to match SheetJS.
  * Importers and generators must use this definition instead of local numeric indexes.
@@ -60,7 +68,7 @@ export const IO_DETAIL_COLUMNS = IO_WORKBOOK_TEMPLATE.detailColumns;
 
 export const SIGNAL_CABLE_COLUMNS = {
   sequence: 0, number: 1, equipment: 2, cable: 3, tag: 4, origin: 5,
-  destination: 6, core: 7, marker: 8, originTerminal: 9, destinationTerminal: 10, remark: 11,
+  destination: 6, core: 7, marker: 8, originTerminal: 9, terminalNumber: 10, destinationTerminal: 11, remark: 12,
 } as const;
 export const DETECTOR_PANEL_TEMPLATE = {
   name: '侦测器面板详细表',
@@ -69,7 +77,7 @@ export const DETECTOR_PANEL_TEMPLATE = {
 } as const;
 export const SIGNAL_CABLE_HEADERS = [
   '序列', '拉线编号', '设备名称', '线型', 'IO LIST TAGNAME', '起点', '终点',
-  '线缆颜色/编号', '号码管', '起点接线', '终点接线', '备注',
+  '线缆颜色/编号', '号码管', '起点接线', '端子编号', '终点接线', '备注',
 ] as const;
 
 export function normalizeCabinetName(name: string): string {

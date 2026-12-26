@@ -7,7 +7,7 @@
 import * as XLSX from 'xlsx-js-style';
 import type { PowerCableImportResult, PowerPanelMeta, PowerLoadRow, PowerCableSourceSheet, PowerCableSourceColumn } from '../../types/powerCable';
 import { POWER_LOAD_HEADERS as H } from '../template/WorkbookTemplateContract';
-import { getExcelCellString, hasExcelCellStrikethrough, restoreImportedStrikethrough } from './ExcelCellUtils';
+import { getExcelCellString, hasExcelCellStrikethrough, isExcelCellNonEmpty, restoreImportedStrikethrough } from './ExcelCellUtils';
 import { restoreBiff8Strikethrough } from './Biff8Strikethrough';
 
 /** 从元信息行提取键值对 */
@@ -27,6 +27,12 @@ function safeNumber(val: unknown): number | null {
 function getCellValue(sheet: XLSX.WorkSheet, r: number, c: number): unknown {
   const addr = XLSX.utils.encode_cell({ r, c });
   return sheet[addr]?.v;
+}
+
+function readCableRemark(cell: XLSX.CellObject | undefined): string {
+  if (!cell || !isExcelCellNonEmpty(cell)) return '';
+  // 文本保留空格和换行，数值保留源表中可见的格式（如工单号的前导零）。
+  return typeof cell.v === 'string' ? cell.v : XLSX.utils.format_cell(cell);
 }
 
 /** 合并标签单元格后，元信息值可能位于跨列合并区域之外；向右找首个非空值。 */
@@ -153,6 +159,8 @@ function parseSheet(sheet: XLSX.WorkSheet, sheetName: string, selectCable: boole
     }
   }
 
+  const remarkColumn = colMap.get(H.remark) ?? [...colMap].find(([header]) => remarkHeader.test(header))?.[1];
+
   // 从表头下一行开始解析数据
   const rows: PowerLoadRow[] = [];
   for (let r = headerRow + 1; r <= range.e.r; r++) {
@@ -167,6 +175,9 @@ function parseSheet(sheet: XLSX.WorkSheet, sheetName: string, selectCable: boole
       return column === undefined ? undefined : getCellValue(sheet, r, column);
     };
 
+    const remark = selectCable && remarkColumn !== undefined
+      ? readCableRemark(sheet[XLSX.utils.encode_cell({ r, c: remarkColumn })])
+      : extractMetaValue(col(H.remark));
     rows.push({
       name: nameVal,
       poles: safeNumber(col(H.poles)),
@@ -180,7 +191,7 @@ function parseSheet(sheet: XLSX.WorkSheet, sheetName: string, selectCable: boole
       device: extractMetaValue(col(H.device)),
       breakerModel: extractMetaValue(col(H.model)),
       breakerParams: extractMetaValue(col(H.params)),
-      remark: extractMetaValue(col(H.remark)),
+      remark,
       sourceRow: r + 1, // Excel 行号（1-based）
       cancelled: hasExcelCellStrikethrough(sheet[XLSX.utils.encode_cell({ r, c: colMap.get(H.device)! })]),
     });
@@ -201,7 +212,7 @@ function parseSheet(sheet: XLSX.WorkSheet, sheetName: string, selectCable: boole
       if (values.some(Boolean)) columnValues.set(c, values);
     }
   }
-  return { sheet: { meta, rows, warnings }, sourceName: sheetName, headers, columnValues };
+  return { sheet: { meta, rows, warnings }, sourceName: sheetName, headers, columnValues, remarkColumn };
 }
 
 /**
@@ -277,9 +288,13 @@ export function applyPowerCableColumn(
 ): PowerCableImportResult {
   const column = source.columns.find(item => item.index === index);
   if (!column) throw new Error('请选择工作簿的线型来源列。');
-  const sheets = source.sources.map(({ sheet, columnValues }) => ({
+  const sheets = source.sources.map(({ sheet, columnValues, remarkColumn }) => ({
     ...sheet,
-    rows: sheet.rows.map((row, i) => ({ ...row, cableLineType: columnValues.get(index)?.[i] ?? '' })),
+    rows: sheet.rows.map((row, i) => ({
+      ...row,
+      cableLineType: columnValues.get(index)?.[i] ?? '',
+      outputRemark: remarkColumn !== undefined && index !== remarkColumn && !remarkHeader.test(column.header) ? row.remark : undefined,
+    })),
   }));
   return { fileName: source.fileName, parsedAt: source.parsedAt, sheets,
     cableColumn: { letter: column.letter, header: column.header } };
