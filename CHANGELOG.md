@@ -2,7 +2,9 @@
 
 ## 未发布
 
-## v1.15.0
+## v1.15.0（2026-12-27）
+
+Windows x64 安装版与便携版可从 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.15.0) 或 [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.15.0) 下载。
 
 - 修复电力拉线表导出因非法、重复或截断重名的盘柜名称而抛错无提示的问题。显示导出结果，并提供事件编号和完整诊断。
 - 新增系统事件记录浮层，按本地会话保存各功能的操作、处理过程、工具报告和异常，支持搜索筛选、分页查看、按需加载及手动打开 JSON 文件。查看时保留正在进行的功能页面和会话数据，桌面版事件文件保存在应用用户数据目录。
@@ -50,7 +52,7 @@ Windows x64 安装版与便携版见 [GitHub Release](https://github.com/yydsWzi
 
 ## v1.11.0（2026-12-14）
 
-提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.11.0) · [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.11.0)
+Windows x64 安装版和便携版见 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.11.0)。自 2026-12-27 起，[Gitee 发行页](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.11.0) 提供同版本的 GitHub 下载链接。
 
 - 工程师小工具新增寄存器字序核查，支持 32 位和 64 位有符号整数、无符号整数及浮点数，适用于 Modbus 多寄存器读数。
 - 可比较常用字序、字节交换和实际位反转，按期望值或范围同时核对多个样本，也可从期望值反推出各排列下的原始寄存器值。

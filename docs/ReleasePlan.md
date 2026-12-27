@@ -91,3 +91,5 @@ v1.13.0 的正式产物位于 `dist/release-v1.13.0/publish/`。`IOTagGen-1.13.0
 v1.13.1 的正式产物位于 `dist/release-v1.13.1/publish/`。`IOTagGen-1.13.1-Portable.exe` 可直接运行，`IOTagGen-1.13.1-Setup.exe` 用于安装。GitHub 提供两个 EXE。Gitee 提供同一构建的便携版，并链接到 GitHub 安装版。既有 `dist/electron/` 产物保留。
 
 v1.14.0 的正式产物位于 `dist/release-v1.14.0/publish/`。`IOTagGen-1.14.0-Portable.exe` 可直接运行，`IOTagGen-1.14.0-Setup.exe` 用于安装。GitHub 和 Gitee 提供同一构建的两个 EXE。既有 `dist/electron/` 产物保留。
+
+v1.15.0 的正式产物位于 `dist/release-v1.15.0/publish/`。`IOTagGen-1.15.0-Portable.exe` 可直接运行，`IOTagGen-1.15.0-Setup.exe` 用于安装。GitHub 和 Gitee 提供同一构建的两个 EXE。既有 `dist/electron/` 产物保留。
