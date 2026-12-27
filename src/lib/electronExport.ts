@@ -1,3 +1,6 @@
+import type { CleanupTarget, EventListing } from './eventTypes';
+import { recordEvent } from './appEvents';
+
 interface SaveDialogOptions {
   title?: string;
   defaultPath?: string;
@@ -27,6 +30,13 @@ export interface ElectronAPI {
   openDetectorLog: (fileName: string) => Promise<boolean>;
   createStep7Log: (category: ToolLogCategory, content: string) => Promise<{ fileName: string; filePath: string }>;
   openStep7Log: (category: ToolLogCategory, fileName: string) => Promise<boolean>;
+  events?: {
+    save: (id: string, content: string) => Promise<void>;
+    list: () => Promise<EventListing>;
+    read: (id: string) => Promise<string>;
+    remove: (targets: CleanupTarget[]) => Promise<string[]>;
+    openFolder: () => Promise<void>;
+  };
   isElectron: boolean;
 }
 
@@ -80,6 +90,7 @@ export const getAppPath = async (type: string): Promise<string | null> => {
 };
 
 export const createDetectorLog = async (content: string): Promise<DetectorLogReference> => {
+  if (!isElectron()) recordEvent('侦测器 FC 处理报告', 'completed', '已生成侦测器 FC 详细处理报告。', { report: content }, 'STEP7/侦测器 FC');
   if (isElectron()) return window.electronAPI.createDetectorLog(content);
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 17);
   const fileName = `DET_FC_${stamp}.txt`;
@@ -97,6 +108,7 @@ export const openDetectorLog = async (log: DetectorLogReference): Promise<void> 
 };
 
 export const createToolLog = async (category: ToolLogCategory, content: string): Promise<DetectorLogReference> => {
+  if (!isElectron()) recordEvent('工具处理报告', 'info', category, { category, report: content });
   if (isElectron()) return window.electronAPI.createStep7Log(category, content);
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 17);
   const prefix = category === 'io-reserve' ? 'IO_RESERVE_'

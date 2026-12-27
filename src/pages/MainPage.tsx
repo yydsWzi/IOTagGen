@@ -25,8 +25,9 @@
  * - 常见问题解答
  */
 
-import { useState, useEffect } from 'react';
-import { Database, Settings, FileSpreadsheet, BarChart3, HelpCircle, ChevronLeft, ChevronRight, MessageSquare, Wrench, Zap, Layers } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import { Database, Settings, FileSpreadsheet, BarChart3, HelpCircle, ChevronLeft, ChevronRight, MessageSquare, Wrench, Zap, Layers, Activity } from 'lucide-react';
 import { ConfigPage } from './ConfigPage';
 import { ConfigFromIOPage } from './ConfigFromIOPage';
 import { IOTablePage } from './IOTablePage';
@@ -39,6 +40,8 @@ import { SessionPanel } from '../components/SessionPanel';
 import { IOAddProvider } from '../contexts/IOAddContext';
 import { SharedIOProvider } from '../contexts/SharedIOContext';
 import { Step7CommunicationTablePage } from '../components/Step7CommunicationTablePage';
+import { EventLogPage } from './EventLogPage';
+import { setEventArea, setEventViewerActive } from '../lib/appEvents';
 
 type TabType = 'config' | 'config-from-io' | 'io-table' | 'signal-table' | 'power-cable' | 'plc-table' | 'point-check' | 'tools' | 'help' | 'feedback';
 
@@ -64,6 +67,10 @@ const navItems: NavItem[] = [
 export const MainPage = () => {
   const [activeTab, setActiveTab] = useState<TabType>('config');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [eventViewerOpen, setEventViewerOpen] = useState(false);
+  const closeEventViewer = useCallback(() => setEventViewerOpen(false), []);
+  useEffect(() => setEventArea(activeTab), [activeTab]);
+  useEffect(() => setEventViewerActive(eventViewerOpen), [eventViewerOpen]);
 
   const [pageVersions, setPageVersions] = useState<Partial<Record<TabType, number>>>({});
 
@@ -79,6 +86,11 @@ export const MainPage = () => {
     };
     window.addEventListener('navigate-tab', handler as EventListener);
     return () => window.removeEventListener('navigate-tab', handler as EventListener);
+  }, []);
+  useEffect(() => {
+    const open = () => setEventViewerOpen(true);
+    window.addEventListener('open-app-events', open);
+    return () => window.removeEventListener('open-app-events', open);
   }, []);
 
   const renderContent = (tab: TabType) => {
@@ -129,7 +141,7 @@ export const MainPage = () => {
           </div>
         </div>
 
-        <nav className="min-h-0 flex-1 overflow-y-auto p-3 space-y-1">
+        <nav data-event-navigation className="min-h-0 flex-1 overflow-y-auto p-3 space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -169,7 +181,14 @@ export const MainPage = () => {
           <div className="text-gray-400 text-sm">
             {navItems.find(item => item.id === activeTab)?.label || ''}
           </div>
-          <ActionButtons activeTab={activeTab} onResetPage={resetPage} />
+          <div className="flex items-center gap-2">
+            <button type="button" data-event-navigation onClick={() => setEventViewerOpen(true)}
+              className="inline-flex items-center gap-2 rounded-md border border-gray-600 px-3 py-1.5 text-sm text-gray-200 hover:border-orange-400 hover:text-white"
+              aria-label="打开事件记录" title="随时查看事件，不会离开当前页面">
+              <Activity size={16} className="text-orange-400" />事件
+            </button>
+            <ActionButtons activeTab={activeTab} onResetPage={resetPage} />
+          </div>
         </div>
         <div className="flex-1 overflow-auto">
           {navItems.map(({ id }) => (
@@ -180,6 +199,16 @@ export const MainPage = () => {
         </div>
       </main>
     </div>
+    {eventViewerOpen && createPortal(
+      <div className="fixed inset-0 z-[2147483000] flex items-center justify-center bg-black/75 p-3 sm:p-6"
+        onMouseDown={event => { if (event.target === event.currentTarget) setEventViewerOpen(false); }}>
+        <div role="dialog" aria-modal="true" aria-labelledby="event-viewer-title"
+          className="h-[min(94vh,1100px)] w-[min(98vw,1600px)] overflow-auto rounded-xl border border-gray-600 bg-gray-900 shadow-2xl">
+          <EventLogPage onClose={closeEventViewer} />
+        </div>
+      </div>,
+      document.body,
+    )}
     </IOAddProvider>
     </SharedIOProvider>
   );
@@ -197,6 +226,7 @@ const HelpPage = () => {
     { id: 'valve-device', label: '阀门设备配置' },
     { id: 'signal-table', label: '信号拉线表' },
     { id: 'power-cable', label: '电力拉线表' },
+    { id: 'event-records', label: '事件记录' },
     { id: 'pt-mode', label: 'PT模式说明' },
     { id: 'conflict-detect', label: '地址冲突检测' },
     { id: 'point-check', label: '点位核对' },
@@ -829,6 +859,7 @@ const HelpPage = () => {
                       <li>• <strong>保存</strong>：将导入的电力负载数据保存到浏览器本地存储</li>
                       <li>• <strong>导出</strong>：执行导出操作（等同页面内导出按钮）</li>
                       <li>• <strong>重置</strong>：清除所有导入数据和校验结果</li>
+                      <li>• 导出完成后会显示结果；失败时可从「事件记录」按事件编号检查线型来源、负载行、校验结果、工作表名称及异常堆栈</li>
                     </ul>
                   </div>
                   <div className="border-t border-gray-600 pt-3">
@@ -851,6 +882,23 @@ const HelpPage = () => {
                     <summary className="text-gray-300 font-medium cursor-pointer">如何修改空开的P数？</summary>
                     <p className="text-gray-400 text-sm mt-2">仅「相数不匹配」类别的条目可以修改P数。在校验结果表格中，P数列显示为蓝色表示可编辑，直接输入新的P数值（1~4），然后在「修正后线型」列中修正线型，点击「应用修正并重新校验」即可。</p>
                   </details>
+                </div>
+              </section>
+
+              <section id="event-records">
+                <h3 className="text-xl font-semibold text-white mb-4">事件记录</h3>
+                <div className="bg-gray-700 rounded-lg p-4">
+                  <ul className="space-y-2 text-sm text-gray-300">
+                    <li>• 点击页眉中的「事件」按钮可随时打开记录浮层，查看本机会话的输入文件信息、操作、校验、结果与异常，也可搜索并按功能或状态筛选。关闭浮层回到原页面，正在编辑的数据和配置保持不变。</li>
+                    <li>• 选中事件后按需加载时间线和处理详情；处理大量字段时可展开并分段、分页浏览。</li>
+                    <li>• 反馈问题时，按本地时间设置起止范围（按事件开始时间，包含结束分钟，留空不限），再按功能、状态或关键词缩小范围。建议包含出错前的输入、操作和失败事件。</li>
+                    <li>• 点击「导出事件」，可填写复现步骤、预期结果或优化建议。选择「导出全部筛选结果」会包含所有分页。也可跨页勾选一条或多条后点「导出勾选项」，仅导出仍符合当前筛选的勾选项。点击行只查看详情，勾选框单独控制导出。</li>
+                    <li>• ZIP 反馈包包含时间线 timeline.txt、清单 manifest.json 和 events 目录下的事件 JSON。解压后可用「打开事件文件」逐条检查。包内可能包含业务数据、路径、搜索词和问题说明，请检查后自行发送，程序不会自动上传。</li>
+                    <li>• 顶部显示本地事件文件总大小。「清理事件」可清除全部或三天、七天、一个月前的记录，按本地日历回退到相同时刻，月末取上月最后可用日期。清理不受筛选和勾选限制，确认前请核对条数和预计大小。清除后无法恢复，会保留清理操作的新记录。</li>
+                    <li>• 桌面版以结构化 JSON 文件保存在应用用户数据目录下的 logs/events，支持在应用内打开对应文件或所在目录。</li>
+                    <li>• 网页版存放在当前浏览器的本地数据库中；下载事件 JSON 后可以通过「打开事件文件」查看。清除浏览器网站数据会清除本地记录。</li>
+                    <li>• 记录包括操作时间、输入文件名与大小、模块处理数据、异常堆栈及输出结果。输入工作簿原文件不会自动附入。指定的密码和令牌等字段会遮蔽，文本内的敏感信息仍需自行检查。</li>
+                  </ul>
                 </div>
               </section>
 

@@ -444,29 +444,42 @@ export function generatePowerCableWorkbook(panels: PowerPanelSheet[]): XLSX.Work
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: 表格说明（电力拉线表专用）
-  try {
-    const instructionsSheet = generatePowerCableTableInstructionsSheet();
-    XLSX.utils.book_append_sheet(wb, instructionsSheet, '表格说明');
-  } catch (e) {
-    console.warn('生成表格说明 Sheet 失败:', e);
-  }
+  const instructionsSheet = generatePowerCableTableInstructionsSheet();
+  XLSX.utils.book_append_sheet(wb, instructionsSheet, '表格说明');
 
   // Sheet 2: 综述
-  try {
-    const overviewSheet = generatePowerCableOverviewSheet(panels);
-    XLSX.utils.book_append_sheet(wb, overviewSheet, '综述');
-  } catch (e) {
-    console.warn('生成综述 Sheet 失败:', e);
-  }
+  const overviewSheet = generatePowerCableOverviewSheet(panels);
+  XLSX.utils.book_append_sheet(wb, overviewSheet, '综述');
 
   // Sheet 3+: 各盘柜拉线表
+  const sheetNames = allocatePowerCableSheetNames(panels);
   for (const panel of panels) {
     const sheet = generateCableSheet(panel);
-    const sheetName = (panel.meta.panelName || `Sheet${panels.indexOf(panel) + 1}`).substring(0, 31);
+    const sheetName = sheetNames.get(panel) ?? '电力拉线表';
     XLSX.utils.book_append_sheet(wb, sheet, sheetName);
   }
 
   return wb;
+}
+
+/** 盘柜名称是用户数据，须避开 Excel 非法字符、固定页面和截断/大小写造成的重名。 */
+export function allocatePowerCableSheetNames(panels: PowerPanelSheet[]): Map<PowerPanelSheet, string> {
+  const used = new Set(['表格说明'.toLocaleLowerCase(), '综述'.toLocaleLowerCase()]);
+  const result = new Map<PowerPanelSheet, string>();
+  for (const [index, panel] of panels.entries()) {
+    const original = panel.meta.panelName || `Sheet${index + 1}`;
+    const base = original.replace(/[:\\/?*\[\]\u0000-\u001f]/g, '_').replace(/^'+|'+$/g, '').trim() || `Sheet${index + 1}`;
+    let suffix = 1;
+    let candidate = '';
+    do {
+      const tail = suffix === 1 ? '' : `_${suffix}`;
+      candidate = `${base.slice(0, 31 - tail.length)}${tail}`;
+      suffix += 1;
+    } while (used.has(candidate.toLocaleLowerCase()));
+    used.add(candidate.toLocaleLowerCase());
+    result.set(panel, candidate);
+  }
+  return result;
 }
 
 /**
@@ -476,6 +489,7 @@ export function exportPowerCableWorkbook(panels: PowerPanelSheet[], fileName?: s
   const wb = generatePowerCableWorkbook(panels);
   const ts = new Date().toISOString().replace(/[:.]/g, '').slice(0, 15);
   const defaultName = fileName || `电力拉线表_${ts}.xlsx`;
+  if (!wb.SheetNames.length) throw new Error('未能生成任何工作表。');
   XLSX.writeFile(wb, defaultName);
 }
 

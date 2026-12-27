@@ -20,13 +20,14 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { applyPowerCableColumn, readPowerCableSource, type PowerCableSourceImport } from '../export/tools/PowerLoadParser';
-import { exportPowerCableWorkbook } from '../export/tools/PowerCableExporter';
+import { allocatePowerCableSheetNames, exportPowerCableWorkbook } from '../export/tools/PowerCableExporter';
 import { validateAllPanels, generateOutputPreview } from '../export/tools/PowerCableValidator';
 import type { ValidationResult, OutputPreviewGroup } from '../export/tools/PowerCableValidator';
 import { ValidationTable } from '../components/powerCable/ValidationTable';
 import { PowerCableColumnDialog } from '../components/powerCable/PowerCableColumnDialog';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../components/BusyInteractionGuard';
 import type { PowerCableImportResult, PowerPanelSheet } from '../types/powerCable';
+import { beginEvent, describeEventError, recordEvent } from '../lib/appEvents';
 
 // ─── 辅助组件：表格悬停提示 ───────────────────────────────
 
@@ -183,12 +184,24 @@ export const PowerCablePage = () => {
     };
 
     const handleExportRequest = () => {
-      if (pendingSource || isImporting) return;
+      if (pendingSource || isImporting) {
+        recordEvent('电力拉线表导出请求', 'blocked', '导入解析或线型来源确认尚未结束，已忽略导出请求。', { isImporting, awaitingColumn: Boolean(pendingSource) }, '电力拉线表');
+        return;
+      }
       if (forceExportRef.current) {
         forceExportRef.current();
       } else if (importResult && importResult.sheets.length > 0) {
         const validSheets = importResult.sheets.filter(s => s.rows.length > 0);
-        exportPowerCableWorkbook(validSheets, buildExportFileName(exportFileName));
+        try {
+          const name = buildExportFileName(exportFileName);
+          exportPowerCableWorkbook(validSheets, name);
+          recordEvent('导出电力拉线表 Excel', 'completed', '全局导出已提交 Excel 下载。', { exportFileName: name,
+            panels: validSheets.map(panel => ({ name: panel.meta.panelName, rows: panel.rows.length, sample: panel.rows.slice(0, 3) })) }, '电力拉线表');
+        } catch (error) {
+          const eventId = recordEvent('导出电力拉线表 Excel', 'failed', error instanceof Error ? error.message : 'Excel 导出失败。',
+            { error: describeEventError(error), cableColumn: importResult.cableColumn, panels: validSheets }, '电力拉线表');
+          alert(`电力拉线表导出失败：${error instanceof Error ? error.message : String(error)}\n事件编号：${eventId}\n请在“事件记录”查看完整诊断信息。`);
+        }
       } else {
         exportPowerCableWorkbook([]);
       }
@@ -215,21 +228,29 @@ export const PowerCablePage = () => {
     const file = e.currentTarget.files?.[0];
     e.currentTarget.value = '';
     if (!file) return;
-
     if (!file.name.match(/\.(xlsx|xls|csv)$/i)) {
       alert('请上传 Excel 文件（.xlsx / .xls / .csv）');
       return;
     }
 
+    const event = beginEvent('导入电力负载表', '电力拉线表');
+    event.step('文件信息', { name: file.name, bytes: file.size, type: file.type, modified: file.lastModified });
     setIsImporting(true);
     setImportError('');
     try {
       await waitForBusyGuardPaint();
       const source = await readPowerCableSource(file);
       if (!source.sources.some(item => item.sheet.rows.length)) throw new Error('未识别到负载明细。请检查 Name、设备及电流表头。');
+      event.step('解析负载表', { sourceName: source.fileName, sheets: source.sources.map(item => ({
+        name: item.sourceName, panelName: item.sheet.meta.panelName, meta: item.sheet.meta, rows: item.sheet.rows,
+        warnings: item.sheet.warnings, headers: [...item.headers.entries()], columnValues: [...item.columnValues.entries()],
+        remarkColumn: item.remarkColumn,
+      })), columns: source.columns, suggestedColumn: source.suggestedColumn });
       setPendingSource(source);
+      void event.finish('completed', '工作表已解析，请选择线型来源列。', { sheets: source.sources.length, rows: source.sources.reduce((sum, item) => sum + item.sheet.rows.length, 0) });
     } catch (err) {
       setImportError(err instanceof Error ? err.message : '解析文件失败，请检查文件格式。');
+      void event.finish('failed', err instanceof Error ? err.message : '解析文件失败。', describeEventError(err));
     } finally {
       setIsImporting(false);
     }
@@ -237,7 +258,12 @@ export const PowerCablePage = () => {
 
   const confirmSource = (column: number) => {
     if (!pendingSource) return;
-    const result = applyPowerCableColumn(pendingSource, column);
+    const event = beginEvent('确认线型来源列', '电力拉线表');
+    const source = pendingSource;
+    try {
+    const result = applyPowerCableColumn(source, column);
+    event.step('选择线型来源', { column, sourceName: source.fileName, cableColumn: result.cableColumn,
+      sheets: result.sheets.map(sheet => ({ meta: sheet.meta, rowCount: sheet.rows.length, rows: sheet.rows, warnings: sheet.warnings })) });
     if (pendingSource !== confirmedSource) setExportFileName(parseFileName(result.fileName));
     setConfirmedSource(pendingSource);
     setConfirmedColumn(column);
@@ -251,6 +277,14 @@ export const PowerCablePage = () => {
 
     const firstWithData = result.sheets.find(s => s.rows.length > 0);
     if (firstWithData) setExpandedSheet(firstWithData.meta.panelName);
+    void event.finish('completed', `已确认${result.cableColumn?.letter ?? ''}列作为线型来源。共解析 ${result.sheets.length} 个工作表。`, {
+      rows: result.sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0),
+      column: result.cableColumn, sheets: result.sheets,
+    });
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : '应用线型来源列失败。');
+      void event.finish('failed', error instanceof Error ? error.message : '应用线型来源列失败。', describeEventError(error));
+    }
   };
 
   // ─── 执行校验 ───────────────────────────────────────────
@@ -265,12 +299,37 @@ export const PowerCablePage = () => {
 
     // 生成输出预览
     const preview = generateOutputPreview(validSheets);
+    recordEvent('电力拉线表校验', 'completed', `检查 ${validSheets.length} 个盘柜、${validSheets.reduce((sum, sheet) => sum + sheet.rows.length, 0)} 条负载，发现 ${result.allIssues.length} 项。`, {
+      cableColumn: importResult.cableColumn, validation: result, outputPreview: preview, panels: validSheets,
+    }, '电力拉线表');
     setOutputPreview(preview);
     setShowOutputPreview(preview.length > 0);
   }, [importResult]);
 
   // ─── 校验通过/跳过后导出（应用输出预览中的自定义线型） ──
   const handleExportWithPanels = useCallback((panels: PowerPanelSheet[], fileName?: string) => {
+    const event = beginEvent('导出电力拉线表 Excel', '电力拉线表');
+    const timestamp = Date.now();
+    event.step('导出输入', { sourceFile: importResult?.fileName, cableColumn: importResult?.cableColumn,
+      panelCount: panels.length, panels, outputPreview, enteredFileName: fileName ?? exportFileName });
+    const runExport = (selectedPanels: PowerPanelSheet[], name: string) => {
+      try {
+        const names = allocatePowerCableSheetNames(selectedPanels);
+        const stats = selectedPanels.map(panel => ({ panel: panel.meta.panelName, sheetName: names.get(panel), rows: panel.rows.length,
+          blankTypes: panel.rows.filter(row => !row.cableLineType?.trim() && !/SPARE/i.test(row.device)).map(row => ({ breaker: row.name, device: row.device, sourceRow: row.sourceRow })),
+        }));
+        event.step('工作表生成与名称检查', { panels: stats, outputFileName: name });
+        exportPowerCableWorkbook(selectedPanels, name);
+        void event.finish('completed', '电力拉线表工作簿已生成并提交 Excel 下载。', {
+          exportFileName: name, panels: stats, durationMs: Date.now() - timestamp,
+        });
+      } catch (error) {
+        void event.finish('failed', error instanceof Error ? error.message : '电力拉线表生成或写入 Excel 失败。',
+          { error: describeEventError(error), cableColumn: importResult?.cableColumn,
+            panels: selectedPanels.map(panel => ({ name: panel.meta.panelName, rows: panel.rows.length, sample: panel.rows.slice(0, 5) })) });
+        alert(`电力拉线表导出失败：${error instanceof Error ? error.message : String(error)}\n事件编号：${event.id}\n请在“事件记录”查看完整诊断信息。`);
+      }
+    };
     // 如果有输出预览且用户修改了线型，将修改写入 panels
     if (outputPreview.length > 0) {
       const overrideMap = new Map<string, string>();
@@ -294,30 +353,33 @@ export const PowerCablePage = () => {
             return r;
           }),
         }));
-        exportPowerCableWorkbook(updatedPanels, buildExportFileName(fileName || exportFileName));
+        runExport(updatedPanels, buildExportFileName(fileName || exportFileName));
         return;
       }
     }
-    exportPowerCableWorkbook(panels, buildExportFileName(fileName || exportFileName));
-  }, [outputPreview, exportFileName, buildExportFileName]);
+    runExport(panels, buildExportFileName(fileName || exportFileName));
+  }, [outputPreview, exportFileName, buildExportFileName, importResult]);
 
   // ─── 直接导出（不校验） ──────────────────────────────────
   const handleDirectExport = useCallback(() => {
     if (!importResult || importResult.sheets.length === 0) {
       alert('请先导入电力负载表');
+      recordEvent('电力拉线表导出请求', 'blocked', '尚未导入负载表。', undefined, '电力拉线表');
       return;
     }
     const validSheets = importResult.sheets.filter(s => s.rows.length > 0);
     if (validSheets.length === 0) {
       alert('未解析到有效数据，请检查负载表格式');
+      recordEvent('电力拉线表导出请求', 'blocked', '导入表中没有可导出的设备行。', { sheets: importResult.sheets }, '电力拉线表');
       return;
     }
-    exportPowerCableWorkbook(validSheets, buildExportFileName(exportFileName));
-  }, [importResult, exportFileName, buildExportFileName]);
+    handleExportWithPanels(validSheets, exportFileName);
+  }, [importResult, exportFileName, handleExportWithPanels]);
 
   return (
     <div className="p-6 space-y-4">
       <BusyInteractionGuard active={isImporting} />
+      {importError && <button type="button" className="rounded bg-red-950 px-3 py-2 text-sm text-red-200" onClick={() => window.dispatchEvent(new Event('open-app-events'))}>查看失败事件记录</button>}
       {pendingSource && <PowerCableColumnDialog source={pendingSource}
         initial={pendingSource === confirmedSource ? confirmedColumn : undefined}
         editing={pendingSource === confirmedSource} onCancel={() => setPendingSource(null)} onConfirm={confirmSource} />}

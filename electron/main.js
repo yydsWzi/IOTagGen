@@ -2,6 +2,36 @@ const { app, BrowserWindow, dialog, ipcMain, shell, screen } = require('electron
 const { setMenu } = require('./menu');
 const path = require('path');
 const fs = require('fs');
+const { createEventStore, makeDesktopEvent } = require('./eventStore');
+
+const eventStore = createEventStore(path.join(app.getPath('userData'), 'logs', 'events'));
+const desktopError = error => ({ message: error instanceof Error ? error.message : String(error), stack: error?.stack, code: error?.code });
+function desktopEvent(action, status, message, details, sync = false) {
+  try {
+    const { id, content } = makeDesktopEvent(app.getVersion(), action, status, message, details);
+    if (sync) eventStore.saveSync(id, content);
+    else void eventStore.save(id, content).catch(error => console.error('事件文件写入失败', error));
+  } catch (error) { console.error('事件文件写入失败', error); }
+}
+
+ipcMain.handle('events:save', (_event, id, content) => eventStore.save(id, content));
+ipcMain.handle('events:list', () => eventStore.list());
+ipcMain.handle('events:read', (_event, id) => eventStore.read(id));
+ipcMain.handle('events:remove', (_event, targets) => eventStore.remove(targets));
+ipcMain.handle('events:openFolder', async () => {
+  await fs.promises.mkdir(eventStore.directory, { recursive: true });
+  const error = await shell.openPath(eventStore.directory);
+  if (error) throw new Error(error);
+});
+
+process.on('uncaughtExceptionMonitor', error => desktopEvent('主进程异常', 'failed', error.message, desktopError(error), true));
+process.on('unhandledRejection', reason => desktopEvent('主进程未处理异步异常', 'failed',
+  reason instanceof Error ? reason.message : String(reason), desktopError(reason)));
+app.on('child-process-gone', (_event, details) => {
+  if (details.reason !== 'clean-exit') desktopEvent('子进程退出', 'failed', details.reason, details);
+});
+app.on('will-quit', () => desktopEvent('应用退出', 'info', '桌面应用退出', undefined, true));
+const observedDownloadSessions = new WeakSet();
 
 let mainWindow;
 const WINDOW_STATE_FILE = 'window-state.json';
@@ -75,6 +105,22 @@ function createWindow() {
 
   if (savedState?.maximized || !savedState) mainWindow.maximize();
   mainWindow.on('close', () => saveWindowState(mainWindow));
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason !== 'clean-exit') desktopEvent('界面进程退出', 'failed', details.reason, details, true);
+  });
+  mainWindow.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+    if (isMainFrame && code !== -3) desktopEvent('界面加载', 'failed', description, { code });
+  });
+  const session = mainWindow.webContents.session;
+  if (!observedDownloadSessions.has(session)) {
+    observedDownloadSessions.add(session);
+    session.on('will-download', (_event, item) => {
+      item.once('done', (_doneEvent, state) => {
+        desktopEvent('文件下载', state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'failed',
+          item.getFilename(), { state, bytes: item.getReceivedBytes(), path: item.getSavePath() });
+      });
+    });
+  }
 
   // 设置中文菜单
   setMenu(mainWindow, resetWindow);
@@ -91,21 +137,27 @@ function createWindow() {
   });
 }
 
-ipcMain.handle('showSaveDialog', async (event, options) => {
-  const result = await dialog.showSaveDialog(mainWindow, options);
-  return result;
+ipcMain.handle('showSaveDialog', async (_event, options) => {
+  try {
+    const result = await dialog.showSaveDialog(mainWindow, options);
+    desktopEvent('选择保存位置', result.canceled ? 'cancelled' : 'info', options.title || '文件保存',
+      { suggestedName: options.defaultPath, path: result.filePath });
+    return result;
+  } catch (error) {
+    desktopEvent('选择保存位置', 'failed', error.message, desktopError(error));
+    throw error;
+  }
 });
 
-ipcMain.handle('writeFile', async (event, filePath, data) => {
-  return new Promise((resolve, reject) => {
-    fs.writeFile(filePath, data, (err) => {
-      if (err) {
-        reject(err);
-      } else {
-        resolve(true);
-      }
-    });
-  });
+ipcMain.handle('writeFile', async (_event, filePath, data) => {
+  try {
+    await fs.promises.writeFile(filePath, data);
+    desktopEvent('写入文件', 'completed', path.basename(filePath), { path: filePath, bytes: Buffer.byteLength(data) });
+    return true;
+  } catch (error) {
+    desktopEvent('写入文件', 'failed', error.message, { path: filePath, error: desktopError(error) });
+    throw error;
+  }
 });
 
 ipcMain.handle('createConfigBackup', async (_event, requestedProjectName, content) => {
@@ -145,6 +197,7 @@ ipcMain.handle('createDetectorLog', async (_event, content) => {
   const fileName = `DET_FC_${timestamp}.txt`;
   const filePath = path.join(logDirectory, fileName);
   await fs.promises.writeFile(filePath, String(content), 'utf8');
+  desktopEvent('侦测器 FC 处理报告', 'completed', fileName, { category: 'detector-fc', fileName, path: filePath, report: String(content) });
   return { fileName, filePath };
 });
 
@@ -178,6 +231,7 @@ ipcMain.handle('createStep7Log', async (_event, category, content) => {
     const filePath = path.join(directory, fileName);
     try {
       await fs.promises.writeFile(filePath, String(content), { encoding: 'utf8', flag: 'wx' });
+      desktopEvent('STEP7/信号工具处理报告', 'completed', fileName, { category, fileName, path: filePath, report: String(content) });
       return { fileName, filePath };
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
@@ -202,7 +256,10 @@ if (process.platform === 'win32') {
   app.setAppUserModelId('com.example.plc-io-tool');
 }
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  desktopEvent('应用启动', 'info', '桌面应用启动', { platform: process.platform, arch: process.arch, electron: process.versions.electron });
+  createWindow();
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

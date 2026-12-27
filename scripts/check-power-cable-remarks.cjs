@@ -14,7 +14,7 @@ function loadModule(entry) {
 }
 
 const { readPowerCableSource, applyPowerCableColumn } = loadModule('src/export/tools/PowerLoadParser.ts');
-const { CableRowWriter, generatePowerCableWorkbook } = loadModule('src/export/tools/PowerCableExporter.ts');
+const { CableRowWriter, generatePowerCableWorkbook, allocatePowerCableSheetNames } = loadModule('src/export/tools/PowerCableExporter.ts');
 
 function writeWorkbook(workbook) {
   return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
@@ -51,6 +51,20 @@ function mergeRanges(sheet, column) {
 }
 
 async function main() {
+  const namedPanels = ['DCP', 'DCP', '表格说明', '综述', 'PN/01',
+    'A'.repeat(31) + 'X', 'A'.repeat(31) + 'Y', '', ''].map(panelName => ({
+    meta: { title: '', panelName, powerType: '', location: '' },
+    rows: [], warnings: [],
+  }));
+  const outputNames = [...allocatePowerCableSheetNames(namedPanels).values()];
+  assert.equal(outputNames.length, namedPanels.length);
+  assert.equal(new Set(outputNames.map(name => name.toLocaleLowerCase())).size, outputNames.length);
+  assert.ok(outputNames.every(name => name.length > 0 && name.length <= 31 && !/[:\\/?*\[\]]/.test(name)));
+  const namedWorkbook = generatePowerCableWorkbook(namedPanels);
+  assert.doesNotThrow(() => writeWorkbook(namedWorkbook));
+  assert.deepEqual(namedWorkbook.SheetNames.slice(0, 2), ['表格说明', '综述']);
+  assert.equal(namedWorkbook.SheetNames.length, namedPanels.length + 2);
+
   for (const threePhase of [false, true]) {
     const otherNote = '相同设备名在另一盘柜的备注';
     const source = await importSource([
