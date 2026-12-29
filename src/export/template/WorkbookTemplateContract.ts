@@ -1,5 +1,24 @@
 import * as XLSX from 'xlsx-js-style';
 
+export const STEP7_TAG_COLUMNS = {
+  scada: { index: 0, name: 'SCADA-Tagname' },
+  io: { index: 1, name: 'IO-LIST-Tagname' },
+  plc: { indices: [2, 4], name: 'PLC-Tagname' },
+} as const;
+
+/** EQ 的内置表头使用下划线。联锁列存在时 PLC 标签和 DB 地址整体右移两列。 */
+export function step7TagColumns(sheet: XLSX.WorkSheet, row: number) {
+  const { scada, io, plc } = STEP7_TAG_COLUMNS;
+  const matches = (column: number, name: string) =>
+    String(sheet[XLSX.utils.encode_cell({ r: row, c: column })]?.v ?? '').trim().replace(/_/g, '-').toUpperCase() === name.toUpperCase();
+  const positions = plc.indices.filter(column => matches(column, plc.name));
+  if (!matches(io.index, io.name) || positions.length !== 1) return undefined;
+  return {
+    scadaColumn: matches(scada.index, scada.name) ? scada.index : undefined,
+    tagColumn: io.index, structureColumn: positions[0], dbColumn: positions[0] + 1,
+  };
+}
+
 export const POWER_LOAD_HEADERS = {
   name: 'NAME', poles: 'P', brand: 'BRAND', ratedCurrent: 'AT', breakingCapacity: 'IC/KA',
   kw: 'KW', r: 'R', s: 'S', t: 'T', device: '设备', model: '开关型号', params: '开关参数', remark: '备注',

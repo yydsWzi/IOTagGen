@@ -3,7 +3,8 @@ import type { DeviceTypeConfig, PLCConfig } from '../../types';
 import type { ImportedIODetail } from './IODetailParser';
 import { findEquipmentTypeConflicts, normalizeEquipmentIdForConsistency, normalizeEquipmentTypeForConsistency } from './EquipmentTypeConsistency';
 import { resolveSignalDeviceAlias } from '../../types';
-import { normalizeCabinetName } from '../template/WorkbookTemplateContract';
+import { normalizeCabinetName, step7TagColumns } from '../template/WorkbookTemplateContract';
+import { getExcelCellString, isExcelCellNonEmpty, isExcelValueNonEmpty } from './ExcelCellUtils';
 
 export type Step7CommunicationTableType = 'step7-400h' | 'tia-1500h';
 export type Step7CommunicationCategory = 'EQ' | 'EMO' | 'UVIR' | 'PT_TT' | 'VG' | 'DET_O2' | 'DET' | 'LAU' | 'GE' | 'FAN' | 'MJ' | 'PA';
@@ -156,8 +157,9 @@ function copyWorkbookMetadata(
   result.Workbook = cloneJson(selectedTemplate.Workbook || {});
   result.Workbook.Sheets = result.SheetNames.map((name, index) => {
     const existing = metadataByName.get(name)
-      || (name.startsWith('DET') ? metadataByName.get('DET10') : undefined)
+      || metadataByName.get(name.replace(/^(EMO|UVIR|LAU)_\d+$/, '$1'))
       || (name.startsWith('DET_O2_') ? metadataByName.get('DET_O2_01') : undefined)
+      || (name.startsWith('DET') ? metadataByName.get('DET10') : undefined)
       || (name.startsWith('GC&VDB&VMB_') ? metadataByName.get('GC&VDB&VMB_5') : undefined)
       || (name.startsWith('PT_TT') ? metadataByName.get('PT_TT') : undefined)
       || (name.startsWith('VG') ? metadataByName.get('VG ') : undefined)
@@ -180,28 +182,13 @@ function cellText(sheet: XLSX.WorkSheet, row: number, column: number): string {
   return String(sheet[XLSX.utils.encode_cell({ r: row, c: column })]?.v ?? '').trim();
 }
 
-function findHeaderRow(sheet: XLSX.WorkSheet): number {
+function findTagColumns(sheet: XLSX.WorkSheet) {
   const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
   for (let row = range.s.r; row <= Math.min(range.e.r, range.s.r + 8); row += 1) {
-    let hasIoTag = false;
-    let hasStructure = false;
-    for (let column = range.s.c; column <= range.e.c; column += 1) {
-      const value = cellText(sheet, row, column).toLocaleUpperCase();
-      if (value === 'IO-LIST-TAGNAME') hasIoTag = true;
-      if (value === 'PLC-TAGNAME' || value === 'PLC_TAGNAME') hasStructure = true;
-    }
-    if (hasIoTag && hasStructure) return row;
+    const columns = step7TagColumns(sheet, row);
+    if (columns?.scadaColumn !== undefined) return { headerRow: row, ...columns };
   }
-  return -1;
-}
-
-function findColumn(sheet: XLSX.WorkSheet, row: number, names: string[]): number {
-  const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
-  const accepted = new Set(names.map((name) => name.toLocaleUpperCase()));
-  for (let column = range.s.c; column <= range.e.c; column += 1) {
-    if (accepted.has(cellText(sheet, row, column).toLocaleUpperCase())) return column;
-  }
-  return -1;
+  throw new Error('设备模板须在 A、B 列提供 SCADA-Tagname、IO-LIST-Tagname，并在 C 或 E 列提供唯一的 PLC-Tagname');
 }
 
 function getDbNumber(sheet: XLSX.WorkSheet): number | null {
@@ -215,17 +202,17 @@ function getDbNumber(sheet: XLSX.WorkSheet): number | null {
   return null;
 }
 
-function getStructureRows(sheet: XLSX.WorkSheet, category: Step7CommunicationCategory): { headerRow: number; tagColumn: number; structureColumn: number; rows: number[]; firstId: number | null } {
-  const headerRow = findHeaderRow(sheet);
-  if (headerRow < 0) throw new Error(`模板工作表“${sheet['!ref'] || '未知'}”缺少 IO-LIST-Tagname 或 PLC-Tagname 表头`);
-  const tagColumn = findColumn(sheet, headerRow, ['IO-LIST-Tagname']);
-  const structureColumn = findColumn(sheet, headerRow, ['PLC-Tagname', 'PLC_Tagname']);
+function getStructureRows(sheet: XLSX.WorkSheet, category: Step7CommunicationCategory) {
+  const columns = findTagColumns(sheet);
+  const { headerRow, structureColumn } = columns;
   const pattern = CATEGORY_PATTERNS[category];
   const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
   const rows: number[] = [];
+  let masterRow: number | undefined;
   let firstId: number | null = null;
   for (let row = headerRow + 1; row <= range.e.r; row += 1) {
     const value = cellText(sheet, row, structureColumn);
+    if (category === 'EMO' && /^GMS_GASRM_EMO(?:_\d+)?_MASTER$/.test(value)) masterRow = row;
     const match = value.match(pattern);
     if (!match) continue;
     const numberMatch = value.match(/(\d{2,4})$/);
@@ -234,7 +221,8 @@ function getStructureRows(sheet: XLSX.WorkSheet, category: Step7CommunicationCat
     if (firstId === null) firstId = number;
     rows.push(row);
   }
-  return { headerRow, tagColumn, structureColumn, rows, firstId };
+  if (!rows.length) throw new Error(`${category} 模板的 PLC-Tagname 列没有可用结构体行`);
+  return { ...columns, rows, firstId, masterRow };
 }
 
 function categoryForEquipmentType(rawType: string, deviceTypes: readonly DeviceTypeConfig[] = []): Step7CommunicationCategory | null {
@@ -284,14 +272,45 @@ function categoryForDetail(
   return category;
 }
 
-function writeText(sheet: XLSX.WorkSheet, row: number, column: number, value: string): void {
-  const address = XLSX.utils.encode_cell({ r: row, c: column });
-  const existing = sheet[address];
-  sheet[address] = { ...(existing || {}), v: value, t: 's' };
+// 保留公式原文。同步内置模板两种 A 列公式的缓存，避免未重算的预览仍显示 PLC 编号。
+function refreshScadaResults(sheet: XLSX.WorkSheet): void {
+  for (const cell of Object.values(sheet)) {
+    if (!cell?.f) continue;
+    const length = /^LEN\((A\d+)\)$/i.exec(cell.f);
+    const name = /^INDEX\(A:A,ROW\([A-Z]+(\d+)\)\/(\d+)\+2\)&\$([A-Z]+)\$(\d+)$/i.exec(cell.f);
+    if (length) {
+      cell.v = String(sheet[length[1]]?.v ?? '').length;
+    } else if (name) {
+      const row = Math.floor(Number(name[1]) / Number(name[2])) + 2;
+      cell.v = String(sheet[`A${row}`]?.v ?? '') + String(sheet[name[3] + name[4]]?.v ?? '');
+    } else continue;
+    delete cell.w;
+  }
 }
 
-function clearCommunicationColumn(sheet: XLSX.WorkSheet, rows: number[], tagColumn: number): void {
-  rows.forEach((row) => writeText(sheet, row, tagColumn, ''));
+function fillCommunicationTags(sheet: XLSX.WorkSheet, name: string, structure: ReturnType<typeof getStructureRows>, values: string[]) {
+  const { scadaColumn, tagColumn, structureColumn, rows, masterRow } = structure;
+  const write = (row: number, column: number, value: string) => {
+    const address = XLSX.utils.encode_cell({ r: row, c: column });
+    const cell = sheet[address];
+    // 原模板 A 列预填同一行的 PLC 编号，只有这种占位文本可以替换。
+    const placeholder = column === scadaColumn && getExcelCellString(cell) === cellText(sheet, row, structureColumn);
+    if (cell?.f || (isExcelCellNonEmpty(cell) && !placeholder && cell.v !== value)) {
+      throw new Error(`${name}!${address} 已有数据，无法写入通讯标签`);
+    }
+    sheet[address] = { t: 's', v: value, s: cell?.s, z: cell?.z };
+  };
+  let written = 0;
+  rows.forEach((row, index) => {
+    const value = values[index] ?? '';
+    write(row, tagColumn, value);
+    write(row, scadaColumn, value);
+    if (isExcelValueNonEmpty(value)) written++;
+  });
+  if (written !== values.length) throw new Error(`${name} 计划写入 ${values.length} 个通讯点，实际写入 ${written} 个`);
+  // 主 EMO 有独立的固定结构体，不占用普通 EMO 的分配名额。
+  if (masterRow !== undefined) write(masterRow, scadaColumn, cellText(sheet, masterRow, tagColumn));
+  refreshScadaResults(sheet);
 }
 
 function dbCandidates(category: Step7CommunicationCategory, used: Set<number>): number[] {
@@ -323,14 +342,17 @@ function replaceClonedSheetTokens(
 ): void {
   const idOffset = newFirstId - oldFirstId;
   const pattern = CATEGORY_PATTERNS[category];
+  // LAU、EMO 等 Sheet 名也是结构体前缀。复制时保留后接编号的前缀供下面单独续编。
+  const sheetToken = new RegExp(oldSheetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?!\\d)', 'g');
   Object.values(sheet).forEach((value) => {
     if (!value || typeof value !== 'object') return;
     const cell = value as XLSX.CellObject;
     if (typeof cell.v === 'string') {
+      // 明细公式缓存用 DB59,REAL82 或 DB59,X117.4，扩表时也要跟随结构体所在 DB。
       cell.v = cell.v
-        .replace(new RegExp(`DB\\s*${oldDb}(?=\\s*[-.])`, 'gi'), `DB${newDb}`)
+        .replace(new RegExp(`DB\\s*${oldDb}(?=\\s*[-.,])`, 'gi'), `DB${newDb}`)
         .replace(new RegExp(`FC\\s*${oldDb}(?=\\D|$)`, 'gi'), `FC${newDb}`)
-        .replace(new RegExp(oldSheetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), newSheetName)
+        .replace(sheetToken, newSheetName)
         .replace(pattern, (match) => {
           const numberMatch = match.match(/(\d{2,4})$/);
           if (!numberMatch) return match;
@@ -497,7 +519,7 @@ function generateCategorySheets(
       const nextDb = dbCandidates(category, usedDb)[0];
       if (nextDb === undefined) throw new Error(`${CATEGORY_LABELS[category]} 需要 ${values.length} 个结构体，模板与允许 DB 号段不足`);
       const oldFirstId = previous.structure.firstId ?? 1;
-      const nextSheetName = sheetNameFor(category, profiles.length + 1, previous.name);
+      const nextSheetName = sheetNameFor(category, profiles.length + 1, existing[0]);
       const clone = cloneSheet(previous.sheet);
       const cloneStructure = getStructureRows(clone, category);
       const nextFirstId = (profiles[profiles.length - 1].structure.firstId ?? 1) + cloneStructure.rows.length;
@@ -510,16 +532,14 @@ function generateCategorySheets(
   let offset = 0;
   profiles.forEach((profile) => {
     const sheet = cloneSheet(profile.sheet);
-    clearCommunicationColumn(sheet, profile.structure.rows, profile.structure.tagColumn);
     const count = Math.min(profile.structure.rows.length, Math.max(0, values.length - offset));
-    for (let index = 0; index < count; index += 1) {
-      writeText(sheet, profile.structure.rows[index], profile.structure.tagColumn, values[offset + index]);
-    }
+    fillCommunicationTags(sheet, profile.name, profile.structure, values.slice(offset, offset + count));
     appendSheet(result, profile.name, sheet);
     offset += count;
   });
+  if (offset !== values.length) throw new Error(`${category} 通讯结构体数量与计划不一致`);
   if (values.length === 0) warnings.push(`${CATEGORY_LABELS[category]} 当前没有有效 IO 点位，保留空白模板 Sheet`);
-  return values.length;
+  return offset;
 }
 
 function generatePtTtSheets(
@@ -535,24 +555,16 @@ function generatePtTtSheets(
   if (!templateSheet) throw new Error('400H 模板缺少 PT/HT/TT 设备工作表');
   const templateStructure = getStructureRows(templateSheet, 'PT_TT');
   const capacity = templateStructure.rows.length;
-  if (!capacity) throw new Error('PT/HT/TT 模板没有可用结构体行');
 
   const total = PT_TT_GROUP_ORDER.reduce((sum, group) => sum + groups[group].length, 0);
-  if (total === 0) {
-    appendSheet(result, templateName, cloneSheet(templateSheet));
-    const db = getDbNumber(templateSheet);
-    if (db !== null) usedDb.add(db);
-    warnings.push('PT/HT/TT 当前没有有效 IO 点位，保留空白模板 Sheet');
-    return 0;
-  }
+  if (total === 0) warnings.push('PT/HT/TT 当前没有有效 IO 点位，保留空白模板 Sheet');
 
   // A single DB is kept unified whenever it can hold all PT/HT/TT and
   // dry-contact valve structures. Splitting is only activated after the
   // combined PT_TT capacity is exceeded.
   if (total <= capacity) {
     const sheet = cloneSheet(templateSheet);
-    clearCommunicationColumn(sheet, templateStructure.rows, templateStructure.tagColumn);
-    orderedValues.forEach((value, index) => writeText(sheet, templateStructure.rows[index], templateStructure.tagColumn, value));
+    fillCommunicationTags(sheet, templateName, templateStructure, orderedValues);
     appendSheet(result, templateName, sheet);
     const db = getDbNumber(templateSheet);
     if (db !== null) usedDb.add(db);
@@ -580,8 +592,7 @@ function generatePtTtSheets(
       const sheet = cloneSheet(templateSheet);
       replaceClonedSheetTokens(sheet, 'PT_TT', 171, db, 1, globalStructureOffset + 1, templateName, name);
       const structure = getStructureRows(sheet, 'PT_TT');
-      clearCommunicationColumn(sheet, structure.rows, structure.tagColumn);
-      values.slice(offset, offset + capacity).forEach((value, index) => writeText(sheet, structure.rows[index], structure.tagColumn, value));
+      fillCommunicationTags(sheet, name, structure, values.slice(offset, offset + capacity));
       appendSheet(result, name, sheet);
       usedDb.add(db);
       dbIndex += 1;
@@ -589,6 +600,7 @@ function generatePtTtSheets(
       generatedCount += Math.min(capacity, values.length - offset);
     }
   }
+  if (generatedCount !== total) throw new Error('PT/HT/TT 通讯结构体数量与计划不一致');
   return generatedCount;
 }
 

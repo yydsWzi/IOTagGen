@@ -15,7 +15,7 @@ function parseAddress(value: string): string {
   return `DB3.DBX${match[1].padStart(5, ' ')}.${match[2]}`;
 }
 
-function readCommunication(workbook: XLSX.WorkBook): Map<string, string> {
+export function readCommunication(workbook: XLSX.WorkBook): Map<string, string> {
   const sheets = workbook.SheetNames.filter((name) => name.trim().toUpperCase().startsWith('EMO'));
   if (!sheets.length) throw new Error('通讯点表中未找到以 EMO 开头的工作表');
   const result = new Map<string, string>();

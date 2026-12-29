@@ -220,6 +220,8 @@ function applyCellStyles(generatedSheetXml: string, sourceSheetXml: string, styl
 
 function sourceNameForOutput(name: string, sourceNames: Set<string>): string | undefined {
   if (sourceNames.has(name)) return name;
+  const expanded = /^(EMO|UVIR|LAU)_\d+$/.exec(name);
+  if (expanded) return expanded[1];
   if (name.startsWith('DET') && !name.startsWith('DET_O2_')) return 'DET10';
   if (name.startsWith('DET_O2_')) return 'DET_O2_01';
   if (name.startsWith('GC&VDB&VMB_')) return 'GC&VDB&VMB_5';

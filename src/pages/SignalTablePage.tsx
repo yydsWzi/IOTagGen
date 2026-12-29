@@ -58,8 +58,8 @@ export const SignalTablePage: React.FC = () => {
   const terminalTemplatePointCounts = useMemo(() => ({
     DI: diModuleSize, DO: doModuleSize, AI: aiModuleSize, AO: aoModuleSize,
   }), [diModuleSize, doModuleSize, aiModuleSize, aoModuleSize]);
-  const terminalNumber = useMemo(() => createTerminalNumberLookup(terminalMapping, terminalTemplatePointCounts),
-    [terminalMapping, terminalTemplatePointCounts]);
+  const terminalNumber = useMemo(() => createTerminalNumberLookup(terminalMapping, terminalTemplatePointCounts, source?.terminalStationOffsets),
+    [terminalMapping, terminalTemplatePointCounts, source]);
   const saveTerminalMapping = (next: TerminalMappingConfig) => {
     setTerminalMapping(next);
     try {

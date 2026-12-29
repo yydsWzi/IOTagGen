@@ -727,7 +727,8 @@ const HelpPage = () => {
                       <li>在设备行设置中分别勾选 DI 和 DO 公共端。EMO 禁用公共端，VDB、VDP、VMB 默认启用 DI、关闭 DO。普通 DO 共用公共端时，备注列列出柜内短接点。报警灯直连底座时，供电备注引用各继电器 COM。</li>
                       <li>普通 AI 默认勾选「独立 0V」，按四芯接 24V、+、−、0V。逐点取消后按三芯接 24V、+、−。余芯不自动补位。改选「两线制变送器」会取消独立 0V，使用两芯屏蔽线接 24V、+。SEI（EQ）、VDB、VMB、VDP 的 AI 固定用两芯屏蔽线接 +、−。SEI 由 X10 / X11 独立供电。VDB、VMB、VDP 无需 24V / 0V 接线。</li>
                       <li>点击全局线径旁的「DO 接线设置」打开弹窗。默认使用外引端子排。继电器底座可切换单组或双组，直接点击图中的 COM、NC、NO 编号编辑。图中 COM 接通 NC，表示线圈未励磁。</li>
-                      <li>点击信号拉线表顶部的「IO 端子对照表」，可在内嵌 Excel 式表格中编辑、选择区域和复制粘贴。DI、DO 每点列出正负端，AI、AO 每点按 24V、+、-、0V 排列。提交后从修改处续编，同一点的标签共用基号。配置保存在本机，支持 JSON 导入和导出。</li>
+                      <li>点击信号拉线表顶部的「IO 端子对照表」。IO 接线标签按 T1S1 的固定序列显示，只能选择和复制。仅 TB 端子编号允许编辑或粘贴，从修改行继续编号。DI、DO 每点列出正负端，AI、AO 每点按 24V、+、-、0V 排列。配置保存在本机，支持 JSON 导入导出，旧配置保留 TB 规则并恢复固定 IO 标签。</li>
+                      <li>各类信号分别设置首模块的 TB 编号。首行可输入 TB2-1，或直接输入 TB2 保留原端子序号。样表和成品按每个盘柜的 IO-List 站槽递增端子排号，模块内序号重复使用。例如首站有 8 个槽，T1S1X00+、T1S2X00+、T1S8X00+、T2S1X00+ 依次为 TB2-1、TB3-1、TB9-1、TB10-1。请保留 IO-List 中未分配设备的模块行，以便正确计算换站编号。</li>
                       <li>对照表右上角的「全屏」可扩大编辑区域，「还原」回到普通窗口。切换时保留当前 IO 类型和已编辑的数据。</li>
                       <li>对照表以粗横线分隔相邻点位组。同一点位的接线行之间保留细网格线。</li>
                       <li>在 DO 接线和设备接线弹窗中，直接点击下拉框切换配置，或按 Tab 聚焦后用方向键选择。</li>
@@ -967,9 +968,13 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-green-400 mb-2">STEP7通讯点表规则</h4>
                     <ul className="text-gray-400 text-xs space-y-1">
                       <li>• STEP7通讯点表生成仅支持西门子 PLC。选择 400H/STEP7 或 1500H/TIA 模板，再选择一套 PLC 单独导出；1500H 使用 CPU及从站 Sheet，设备 Sheet 沿用统一模板。</li>
+                      <li>• 设备 Sheet 的 A 列 SCADA-Tagname 与 B 列 IO-LIST-Tagname 同步填入相同文本，未分配时两列留空。原有公式仍引用 A 列。若导出后手动调整标签，请同时修改 A、B 两列。</li>
+                      <li>• DB 和 FC 工具使用 B 列读取 IO 标签，按 C 列或 E 列的 PLC-Tagname 匹配结构体。例如 DET 的 A、B 列可以同为 AREA_01，E 列仍为 DET001。</li>
                       <li>• 普通设备按 Equipment ID 合并为一个结构体，GE 按每个有效 DO 点位生成结构体；未出现的已支持设备类型仍保留空白模板，模板容量不足时按 DB 号段扩展。</li>
                       <li>• 主用编号以 CS-GMS-PLC.asc 为准。普通 DET 使用 DB60–99，氧气 DET 从 DB59 向 DB54 扩展。风机、门禁、广播分别使用 DB211、DB212、DB213，扩展共享 DB214–219。</li>
                       <li>• IO 中 Equipment=DET 且 Equipment ID 或 TagName-SCADA 含独立“_O2_”段的设备写入 DET_O2_01；其他 DET 写入 DET01 起始 Sheet。</li>
+                      <li>• 氧气侦测器每台对应 20 行通讯明细，每张表最多 80 台。第 81 台从 DET_O2_02 的首组明细开始，结构体编号接续为 DET_O2_081。</li>
+                      <li>• 氧气侦测器预报警使用 .ALM0，一段报警使用 .ALM1。两行均引用同一设备的 A 列标签，地址分别取对应字节的第 0 位和第 1 位。</li>
                       <li>• O2 DET 由名称规则初步识别，生成前会弹窗显示候选总数和来源明细。取消勾选的候选会回到普通 DET 池，确认后继续导出。</li>
                       <li>• PT、HT/TT 以及当前配置为干接点的 VDB、VDP、VMB、VMP 默认合并到 DB171 的 PT_TT Sheet；排序按设备类型配置、盘柜和 IO-List 行顺序。容量不足时分为 VDB/VDP/VMB、VMP、PT/HT/TT 三组，按 PT/TT 预留 DB 连续扩展。</li>
                       <li>• 除 EQ、DET、DET_O2 外，每个有效 AI 点位占用一个模拟量结构体，通讯表 B 列写入该点的 TagName-SCADA，同一设备的多个 AI 属性点位分别占用结构体。</li>
@@ -1096,14 +1101,14 @@ const HelpPage = () => {
                     <h4 className="text-sm font-medium text-orange-400 mb-2">UDT 数据块注释写入</h4>
                     <ol className="text-gray-400 text-xs mt-2 space-y-1 list-decimal list-inside">
                       <li>导入或粘贴 UDT 数据块源码，确认页面显示的设备类型、DB 数量和每 DB 结构体数量正确</li>
-                      <li>导入 STEP7 通讯点表；匹配 Sheet 的 B2 必须为 IO-LIST-Tagname，C2 必须为 PLC-Tagname</li>
+                      <li>导入 STEP7 通讯点表。B2 为 IO-LIST-Tagname，C2 或 E2 为 PLC-Tagname。兼容 EQ 模板的 PLC_Tagname 表头。</li>
                       <li>点击“写入注释”，工具根据 PLC-Tagname 查找对应的 IO-LIST-Tagname 注释</li>
                       <li>需要扩展时填写新增 DB 数量；如默认编号已占用，在安全确认区域填写新的起始 DB，核对更新后的编号列表再确认</li>
                     </ol>
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• 工具仅适用于 UDT 结构体，只替换 UDT 声明行尾注释</li>
-                      <li>• 通讯点表 B:D 任一单元格带删除线时不写入注释，并清除源码中已有的行尾注释</li>
-                      <li>• 写入时按通讯表 C/D 列校验结构体名称和实际 DB；源码数量不足时只在对应 DB 的声明区和 BEGIN 初值区补齐，不改动块首尾及其他 STL 文本</li>
+                      <li>• 通讯点表从 B 列到 DB 列（B:D 或 B:F）任一单元格带删除线时不写入注释，并清除源码中已有的行尾注释</li>
+                      <li>• 写入时按通讯表 C/D 列或 E/F 列校验结构体名称和实际 DB。源码数量不足时只在对应 DB 的声明区和 BEGIN 初值区补齐，不改动块首尾及其他 STL 文本</li>
                       <li>• 工具会联合分析多条名称推断设备类型和编号宽度，设备编号可以从 001 以外的数字开始</li>
                       <li>• VG/PSG、ACS/MJ、PA/PAS/GB 按同类设备匹配；GE Sheet 支持 GC/GR/BSGS/BSGR/VDB/VMB/VDP/VMP，风机、门禁和广播使用对应中文 Sheet 名</li>
                       <li>• 支持 EMO、EQ/SEI、UVIR、PT/HT/TT、VG/PSG、LAU、FAN/EEF、MJ/ACS、PA/PAS/GB 和 GE</li>

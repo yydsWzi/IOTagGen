@@ -1,3 +1,5 @@
+import { parseTerminalPosition } from '../../export/tools/TerminalPosition';
+
 export const terminalKinds = ['DI', 'DO', 'AI', 'AO'] as const;
 export type TerminalKind = typeof terminalKinds[number];
 
@@ -6,13 +8,12 @@ type Anchor = Sequence & { index: number };
 type TerminalProfile = { io: Anchor[]; tb: Anchor[] };
 export type TerminalMappingConfig = { version: 7; profiles: Record<TerminalKind, TerminalProfile> };
 export type TerminalPointCounts = Record<TerminalKind, number>;
-export type TerminalNumberLookup = (kind: TerminalKind, label: string) => string;
+export type TerminalNumberLookup = (kind: TerminalKind, label: string, cabinet?: string) => string;
 export const terminalMappingStorageKey = 'signalTerminalBlockTemplates';
 
 const letters: Record<TerminalKind, string> = { DI: 'X', DO: 'Y', AI: 'A', AO: 'B' };
 const digitalContacts = ['+', '-'] as const;
 const analogContacts = ['24V', '+', '-', '0V'] as const;
-type TerminalContact = typeof analogContacts[number];
 const isAnalog = (kind: TerminalKind) => kind === 'AI' || kind === 'AO';
 
 function defaultProfile(kind: TerminalKind): TerminalProfile {
@@ -36,7 +37,8 @@ function formatSequence(anchors: Anchor[], index: number): string {
 }
 
 export function terminalRows(config: TerminalMappingConfig, kind: TerminalKind, points: number) {
-  const { io, tb } = config.profiles[kind];
+  const { tb } = config.profiles[kind];
+  const { io } = defaultProfile(kind);
   const analog = isAnalog(kind);
   const contacts = analog ? analogContacts : digitalContacts;
   return Array.from({ length: points }, (_, point) => {
@@ -51,7 +53,8 @@ export function terminalRows(config: TerminalMappingConfig, kind: TerminalKind, 
 const terminalLabelKey = (label: string) => label.normalize('NFKC').trim().toUpperCase()
   .replace(/−/g, '-').replace(/\s+(?=(?:24V|0V|[+-])$)/, '');
 
-export function createTerminalNumberLookup(config: TerminalMappingConfig, pointCounts: TerminalPointCounts): TerminalNumberLookup {
+export function createTerminalNumberLookup(config: TerminalMappingConfig, pointCounts: TerminalPointCounts,
+  offsets?: ReadonlyMap<string, ReadonlyMap<number, number>>): TerminalNumberLookup {
   const rowsByKind = new Map(terminalKinds.map(kind => {
     const numbers = new Map<string, string>();
     for (const row of terminalRows(config, kind, pointCounts[kind])) {
@@ -62,22 +65,34 @@ export function createTerminalNumberLookup(config: TerminalMappingConfig, pointC
     }
     return [kind, numbers];
   }));
-  return (kind, label) => rowsByKind.get(kind)?.get(terminalLabelKey(label)) ?? '';
+  return (kind, label, cabinet) => {
+    const position = parseTerminalPosition(terminalLabelKey(label));
+    if (!position) return '';
+    const { station, slot, point } = position;
+    const tb = rowsByKind.get(kind)?.get('T1S1' + point);
+    if (!tb) return '';
+    const previousSlots = station === 1 ? 0 : offsets?.get(cabinet)?.get(station);
+    if (previousSlots === undefined) return '';
+    const offset = previousSlots + slot - 1;
+    if (offset === 0) return tb;
+    // 只递增端子排编号，保留单模块内的端子序号、补零与后缀。
+    const match = /^(TB)(\d+)(-.*)$/i.exec(tb);
+    if (!match || !Number.isSafeInteger(offset)) return '';
+    return match[1] + (BigInt(match[2]) + BigInt(offset)).toString().padStart(match[2].length, '0') + match[3];
+  };
 }
 
-export function updateTerminalMapping(config: TerminalMappingConfig, kind: TerminalKind, column: 'io' | 'tb', index: number, value: string, contact: TerminalContact): TerminalMappingConfig | null {
+export function updateTerminalNumber(config: TerminalMappingConfig, kind: TerminalKind, index: number, value: string): TerminalMappingConfig | null {
   const profile = config.profiles[kind];
-  const analog = isAnalog(kind);
-  const current = formatSequence(profile[column], index);
-  const input = value.trim();
-  if (input === current + (column === 'io' ? (analog ? ' ' : '') + contact : '')) return config;
-  const base = column !== 'io' ? input : input.replace(analog ? /(?:\s+(?:24V|0V)|\s*[+\-−])$/i : /[+\-−]$/, '');
-  if (base === current) return config;
-  const match = (column === 'io' && analog ? /^(.*?)([0-9]+)$/ : /^(.*?)([0-9]+)([^0-9]*)$/).exec(base);
-  if (!match || !match[1] || (column === 'tb' && !/^TB.+-$/i.test(match[1]))) return null;
-  const anchors = profile[column].filter(anchor => anchor.index < index);
+  const current = formatSequence(profile.tb, index);
+  let input = value.trim();
+  if (/^TB\d+$/i.test(input)) input += /-\d+[^0-9]*$/.exec(current)?.[0] ?? '-1';
+  if (input === current) return config;
+  const match = /^(TB.+-)([0-9]+)([^0-9]*)$/i.exec(input);
+  if (!match) return null;
+  const anchors = profile.tb.filter(anchor => anchor.index < index);
   anchors.push({ index, prefix: match[1], start: match[2], suffix: match[3] ?? '' });
-  return { ...config, profiles: { ...config.profiles, [kind]: { ...profile, [column]: anchors } } };
+  return { ...config, profiles: { ...config.profiles, [kind]: { ...profile, tb: anchors } } };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -118,7 +133,8 @@ export function readTerminalMapping(raw: string): TerminalMappingConfig {
           anchor.index = Math.floor(anchor.index / digitalContacts.length) * analogContacts.length + 1 + anchor.index % digitalContacts.length;
         }
       }
-      config.profiles[kind] = { io: readAnchors(profile.io), tb };
+      // 保留 v7 导出结构以便旧版读取，但不允许历史自定义标签改写固定 IO 序列。
+      config.profiles[kind].tb = tb;
     }
     return config;
   }
@@ -133,20 +149,6 @@ export function readTerminalMapping(raw: string): TerminalMappingConfig {
     const profile = config.profiles[kind];
     if (isIndex(source.numberStart)) profile.tb[0].start = String(source.numberStart);
     if (typeof source.numberSuffix === 'string') profile.tb[0].suffix = source.numberSuffix;
-    if (kind !== 'DI') continue;
-    if (typeof source.tagPrefix === 'string') profile.io[0].prefix = source.tagPrefix;
-    if (isIndex(source.tagStart)) profile.io[0].start = String(source.tagStart).padStart(2, '0');
-    const ioSuffix = (suffix: unknown) => typeof suffix === 'string' ? suffix.replace(/[+\-−]$/, '') : '';
-    profile.io[0].suffix = ioSuffix(source.tagSuffix);
-    if (Array.isArray(source.tagAnchors)) {
-      const anchors = new Map([[0, profile.io[0]]]);
-      for (const anchor of source.tagAnchors) {
-        if (isRecord(anchor) && isIndex(anchor.index) && isIndex(anchor.number) && typeof anchor.prefix === 'string') {
-          anchors.set(anchor.index, { index: anchor.index, prefix: anchor.prefix, start: String(anchor.number).padStart(2, '0'), suffix: ioSuffix(anchor.suffix) });
-        }
-      }
-      profile.io = [...anchors.values()].sort((a, b) => a.index - b.index);
-    }
   }
   return config;
 }

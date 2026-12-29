@@ -2,7 +2,8 @@ import React, { useRef, useState } from 'react';
 import { assertStep7DbRange, describeStep7DbExtension, mappedStep7DbNumber, planStep7DbExtension, renumberStep7DataBlocks, step7UdtDbRanges } from './Step7BlockNumbers';
 import * as XLSX from 'xlsx-js-style';
 import { AlertCircle, Check, Copy, Download, FileSpreadsheet, FileText, Info, Play, Trash2 } from 'lucide-react';
-import { hasExcelCellStrikethrough, restoreImportedStrikethrough } from '../../export/tools/ExcelCellUtils';
+import { getExcelCellString, hasExcelCellStrikethrough, restoreImportedStrikethrough } from '../../export/tools/ExcelCellUtils';
+import { step7TagColumns } from '../../export/template/WorkbookTemplateContract';
 import { ImportFileButton } from './ImportFileButton';
 import { isGECommunicationSheetName } from './Step7DeviceSheetUtils';
 import { BusyInteractionGuard, waitForBusyGuardPaint } from '../BusyInteractionGuard';
@@ -144,24 +145,25 @@ export function parseUdtCommunicationData(
   const dbRanges = step7UdtDbRanges(deviceType);
   for (const sheetName of sheetNames) {
     const sheet = workbook.Sheets[sheetName];
-    const b2 = String(sheet?.B2?.v ?? '').trim();
-    const c2 = String(sheet?.C2?.v ?? '').trim();
-    if (b2 !== 'IO-LIST-Tagname' || c2 !== 'PLC-Tagname') {
-      throw new Error(`${sheetName} 格式错误：B2 必须为 IO-LIST-Tagname，C2 必须为 PLC-Tagname`);
+    const columns = step7TagColumns(sheet, 1);
+    if (!columns) {
+      throw new Error(`${sheetName} 格式错误：B2 必须为 IO-LIST-Tagname，C2 或 E2 必须有唯一的 PLC-Tagname`);
     }
+    const { tagColumn, structureColumn, dbColumn } = columns;
     const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
     for (let row = 2; row <= range.e.r; row++) {
-      const plcName = String(sheet[XLSX.utils.encode_cell({ r: row, c: 2 })]?.v ?? '').trim();
+      const cell = (c: number) => sheet[XLSX.utils.encode_cell({ r: row, c })];
+      const plcName = getExcelCellString(cell(structureColumn));
       const normalized = plcName.toUpperCase();
       if (!aliases.some((alias) => normalized.startsWith(alias) && /^\d+$/.test(normalized.slice(alias.length)))) continue;
-      const isDeleted = Array.from({ length: 3 }, (_, offset) =>
-        sheet[XLSX.utils.encode_cell({ r: row, c: 1 + offset })],
+      const isDeleted = Array.from({ length: dbColumn - tagColumn + 1 }, (_, offset) =>
+        cell(tagColumn + offset),
       ).some(hasExcelCellStrikethrough);
-      const comment = String(sheet[XLSX.utils.encode_cell({ r: row, c: 1 })]?.v ?? '').trim().replace(/[\r\n]/g, '');
+      const comment = getExcelCellString(cell(tagColumn)).replace(/[\r\n]/g, '');
       if (comments.has(plcName)) throw new Error(`PLC-Tagname 重复：${plcName}`);
       comments.set(plcName, isDeleted ? '' : comment);
-      const dbValue = String(sheet[XLSX.utils.encode_cell({ r: row, c: 3 })]?.v ?? '').trim();
-      const location = `${sheetName}!D${row + 1}（${plcName}）`;
+      const dbValue = getExcelCellString(cell(dbColumn));
+      const location = `${sheetName}!${XLSX.utils.encode_cell({ r: row, c: dbColumn })}（${plcName}）`;
       const dbNumber = mappedStep7DbNumber(deviceType, parseCommunicationDbNumber(dbValue, location));
       assertStep7DbRange(deviceType, dbNumber, dbRanges, location);
       assignments.push({ name: plcName, dbNumber });
@@ -340,7 +342,7 @@ export const UDTSyncTool: React.FC = () => {
 
   return <div className="space-y-5">
     <BusyInteractionGuard active={isProcessing} />
-    <div className="bg-gray-700/30 rounded-lg p-3 flex gap-2 text-sm text-gray-300"><Info size={18} className="text-orange-400 flex-shrink-0" /><div className="space-y-1"><p>仅适用于 UDT 结构体。源码和通讯点表 D 列的实际 DB 必须在设备类型的号段内。工具会在对应 DB 内补齐声明和 BEGIN 初值，并清空 B:D 带删除线点位的注释。</p><p className="text-xs text-gray-400">支持 EMO、EQ/SEI、UVIR、PT/HT/TT、VG/PSG、LAU、FAN/EEF、MJ/ACS、PA/PAS/GB 和 GE。GE 兼容 GC/GR/BSGS/BSGR/VDB/VMB/VDP/VMP Sheet。风机、门禁、广播共享 DB214–219，确认扩展前请核对目标 CPU 的完整块清单。</p></div></div>
+    <div className="bg-gray-700/30 rounded-lg p-3 flex gap-2 text-sm text-gray-300"><Info size={18} className="text-orange-400 flex-shrink-0" /><div className="space-y-1"><p>仅适用于 UDT 结构体。按通讯表 C/D 或 E/F 列读取 PLC 结构体和实际 DB，使用 B 列写入注释。DB 必须在设备类型号段内。工具会补齐声明和 BEGIN 初值，并清空 B 列至 DB 列之间含删除线的点位注释。</p><p className="text-xs text-gray-400">支持 EMO、EQ/SEI、UVIR、PT/HT/TT、VG/PSG、LAU、FAN/EEF、MJ/ACS、PA/PAS/GB 和 GE。GE 兼容 GC/GR/BSGS/BSGR/VDB/VMB/VDP/VMP Sheet。风机、门禁、广播共享 DB214–219，确认扩展前请核对目标 CPU 的完整块清单。</p></div></div>
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileText size={16} className="text-orange-400" />STL 源码</label><div className="inline-flex bg-gray-800 border border-gray-600 rounded p-0.5"><button onClick={() => { setMode('file'); resetSourceState(); }} className={`px-3 py-1 text-xs rounded ${mode === 'file' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>文件</button><button onClick={() => { setMode('paste'); resetSourceState(); }} className={`px-3 py-1 text-xs rounded ${mode === 'paste' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>粘贴</button></div>{mode === 'file' && <ImportFileButton inputRef={sourceRef} accept=".txt" buttonText="导入 STL 源码" onChange={() => { resetSourceState(); void analyze(); }} />}<textarea ref={pasteRef} onChange={resetSourceState} onBlur={() => void analyze()} className={`${mode === 'paste' ? 'block' : 'hidden'} w-full h-56 resize-y bg-gray-900 border border-gray-600 rounded p-3 text-xs text-gray-200 font-mono`} /></div>
       <div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileSpreadsheet size={16} className="text-orange-400" />STEP7 通讯点表</label><ImportFileButton inputRef={tableRef} accept=".xlsx,.xls" buttonText="导入通讯点表" /></div>

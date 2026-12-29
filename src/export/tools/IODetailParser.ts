@@ -3,6 +3,7 @@ import { validateIOTypeAndAddress } from './IOTypeParser';
 import { IO_DETAIL_COLUMNS as C, IO_WORKBOOK_TEMPLATE, isIODetailHeaderRow, validateIOWorkbookTemplate } from '../template/WorkbookTemplateContract';
 import { getExcelCellString, hasExcelCellStrikethrough } from './ExcelCellUtils';
 import { findEquipmentTypeConflicts, formatEquipmentTypeConflict } from './EquipmentTypeConsistency';
+import { parseTerminalPosition } from './TerminalPosition';
 
 export interface ImportedIODetail {
   sheetName: string;
@@ -28,6 +29,7 @@ export function parseIODetails(workbook: XLSX.WorkBook) {
   const allDetails: ImportedIODetail[] = [];
   const consistencySources: Array<{ equipmentId: string; equipmentType: string; sheet: string; row: number }> = [];
   const sheetNames: string[] = [];
+  const terminalStationOffsets = new Map<string, Map<number, number>>();
   const validationErrors: string[] = [];
 
   // Parse all sheets (each sheet = one cabinet)
@@ -88,6 +90,7 @@ export function parseIODetails(workbook: XLSX.WorkBook) {
     if (ioTypeCol < 0) ioTypeCol = C.ioType.index;
 
     const detailsBeforeSheet = allDetails.length;
+    const lastSlots = new Map<number, number>();
 
     // Parse data rows
     for (let r = headerRow + 1; r <= range.e.r; r++) {
@@ -95,6 +98,14 @@ export function parseIODetails(workbook: XLSX.WorkBook) {
       const tagName = ws[XLSX.utils.encode_cell({ r, c: tagNameCol })];
       const tag = getExcelCellString(tagName);
       const cell = (c: number) => ws[XLSX.utils.encode_cell({ r, c })];
+      // 空点、取消点和未参与拉线的模块也占用槽位，须在过滤设备前统计。
+      const terminalBase = getExcelCellString(cell(C.panelWireNegative.index));
+      const position = parseTerminalPosition(getExcelCellString(cell(C.stationSlot.index)))
+        ?? parseTerminalPosition(terminalBase);
+      if (position) {
+        const { station, slot } = position;
+        lastSlots.set(station, Math.max(lastSlots.get(station) ?? 0, slot));
+      }
       const cancelled = [tagNameCol, descCol, equipTypeCol, equipIdCol].some(c => hasExcelCellStrikethrough(cell(c)));
 
       const ioAddr = ws[XLSX.utils.encode_cell({ r, c: ioAddrCol })];
@@ -141,13 +152,20 @@ export function parseIODetails(workbook: XLSX.WorkBook) {
         device: dev?.v?.toString() || '',
         row: r + 1,
         cancelled,
-        terminalBase: getExcelCellString(cell(C.panelWireNegative.index)),
+        terminalBase,
         relayBase: getExcelCellString(cell(C.powerNo.index)),
       });
     }
 
     if (allDetails.length > detailsBeforeSheet) {
       sheetNames.push(sheetName);
+      const offsets = new Map<number, number>();
+      let offset = 0;
+      for (const [station, lastSlot] of [...lastSlots].sort(([a], [b]) => a - b)) {
+        offsets.set(station, offset);
+        offset += lastSlot;
+      }
+      terminalStationOffsets.set(sheetName.replace(/_IO$/i, ''), offsets);
     }
   }
 
@@ -169,5 +187,5 @@ export function parseIODetails(workbook: XLSX.WorkBook) {
   if (!recognized && validateIOWorkbookTemplate(workbook).length) {
     throw new Error('未找到 IO 详情表表头，请选择 IO-List Excel。');
   }
-  return { details: allDetails, sheetNames };
+  return { details: allDetails, sheetNames, terminalStationOffsets };
 }

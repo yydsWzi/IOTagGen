@@ -4,7 +4,7 @@ import { registerAllModules } from 'handsontable/registry';
 import { Download, Maximize2, Minimize2, Upload, X } from 'lucide-react';
 import '../../lib/handsontableZhCN';
 import 'handsontable/styles/handsontable.min.css';
-import { readTerminalMapping, terminalKinds, terminalRows, updateTerminalMapping, type TerminalKind, type TerminalMappingConfig, type TerminalPointCounts } from './terminalMapping';
+import { readTerminalMapping, terminalKinds, terminalRows, updateTerminalNumber, type TerminalKind, type TerminalMappingConfig, type TerminalPointCounts } from './terminalMapping';
 
 registerAllModules();
 
@@ -98,8 +98,8 @@ export const TerminalBlockTemplateDialog: React.FC<{
             className={`${buttonClass} ${item === kind ? '!bg-blue-700' : ''}`}
             onClick={() => { setKind(item); setStatus(''); }}>{item} · {modulePointCounts[item]} 点</button>)}
         </nav>
-        <p className="text-sm text-gray-300">双击或直接键入可编辑单元格。提交后，该列从修改处继续编号。同一点的 IO 接线标签共用一个基号。</p>
-        <p className="text-xs text-gray-400">DI、DO 每点两行，AI、AO 每点依次列出 24V、+、-、0V。拉线表按类型和起点接线标签匹配 TB 编号。DO 直连底座时留空。</p>
+        <p className="text-sm text-gray-300">IO 接线标签只读。仅可编辑或粘贴 TB 端子编号，修改后向下续编。输入 TB2 可保留本行端子序号，例如 TB1-1 变为 TB2-1。</p>
+        <p className="text-xs text-gray-400">每柜按 IO-List 站槽顺序递增端子排号。例如 T1S1 用 TB2，若 T1 末槽为 S8，则 T1S8 用 TB9、T2S1 用 TB10。DO 直连底座时留空。</p>
       </div>
       <div className="flex min-h-0 flex-1 flex-col px-5 py-3">
         {open && (pointCount > 0 ? <div role="group" aria-label={`${kind} 端子对照`}
@@ -108,7 +108,8 @@ export const TerminalBlockTemplateDialog: React.FC<{
           <div ref={gridViewport} className="absolute inset-0">
           <HotTable key={kind} ref={grid}
             data={tableData}
-            colHeaders={['IO 接线标签', 'TB 端子编号']}
+            colHeaders={['IO 接线标签（只读）', 'TB 端子编号']}
+            columns={[{ readOnly: true }, { type: 'text' }]}
             rowHeaders
             cells={row => ({ className: endsPointGroup(row) ? groupDividerClass : '' })}
             afterGetRowHeader={(row, header) => header.classList.toggle(groupDividerClass, endsPointGroup(row))}
@@ -127,15 +128,13 @@ export const TerminalBlockTemplateDialog: React.FC<{
             beforeChange={(changes, source) => {
               if (!changes || source === 'loadData' || source === 'updateData') return;
               let next = config;
-              // Apply a pasted range from top to bottom before regenerating both columns.
+              // 跨列粘贴也只接受 TB 列，按行顺序一次性提交。
               for (const [rowIndex, prop, , value] of [...changes].sort((a, b) => a[0] - b[0])) {
-                const row = rows[rowIndex];
-                if (!row || (prop !== 0 && prop !== 1)) return false;
-                const column = prop === 0 ? 'io' : 'tb';
-                const updated = updateTerminalMapping(next, kind, column, column === 'io' ? row.point : rowIndex, String(value ?? ''), row.contact);
+                if (prop === 0) continue;
+                if (!rows[rowIndex] || prop !== 1) return false;
+                const updated = updateTerminalNumber(next, kind, rowIndex, String(value ?? ''));
                 if (!updated) {
-                  const example = rows[0][column];
-                  setStatus(`第 ${rowIndex + 1} 行${column === 'io' ? '请输入含点位序号的 IO 接线标签' : '请输入含端子序号的 TB 编号'}，例如 ${example}。`);
+                  setStatus(`第 ${rowIndex + 1} 行请输入 TB 编号，例如 TB2-1。`);
                   return false;
                 }
                 next = updated;

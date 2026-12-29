@@ -708,10 +708,12 @@ IO新增多PLC配置恢复（ModuleConfigGenerator / ConfigFromIOPage）：
 
 - 生成前选择 400H/STEP7 或 1500H/TIA 模板，再选择一套 PLC。IO-List 中识别出的 AB PLC 直接拒绝生成。
 - 400H 基础 Sheet 为 `CPU`、`DP`、`Sation_FLT`、`全局变量`。1500H 基础 Sheet 为 `CPU及从站` 和从 400H 模板复制的 `全局变量`。
-- 设备 Sheet 按模板契约动态查找 `IO-LIST-Tagname`、`PLC-Tagname` 和结构体编号行。普通设备按 R 列 Equipment ID 合并，GE 按每个有效 DO 的 O 列 TagName-SCADA 生成。
+- 设备 Sheet 通过 `step7TagColumns` 校验 A 列 `SCADA-Tagname`、B 列 `IO-LIST-Tagname` 和 C 或 E 列唯一的 `PLC-Tagname`，兼容 EQ 的下划线表头。仅根据 PLC 列识别结构体行。普通设备按 R 列 Equipment ID 合并，GE 按每个有效 DO 的 O 列 TagName-SCADA 生成。
+- 各类设备及扩展 Sheet 将同一标签作为文本写入 A、B 两列，未分配时均留空。允许替换 A 列与同一行 PLC 编号相同的模板占位文本，遇到其他已占用的目标格或写入数不符时中止。主 EMO 行按自身 B 列填 A，不占普通 EMO 编号。模板的 LEN 和 INDEX 公式保留 A 列引用，仅刷新已识别公式的缓存结果。基础 Sheet 不参与此处理。
 - PT/HT/TT、PT 及当前设备配置为干接点的 VDB/VDP/VMB/VMP 归入 PT_TT。容量允许时统一使用 DB171 的一个 Sheet，设备按 `deviceTypes` 配置顺序、PLC 盘柜顺序和 IO-List 行顺序排列。容量不足时按 VDB/VDP/VMB、VMP、PT/HT/TT 三组依次分配 PT/TT 预留 DB，并在组内按一个 DB 的模板容量继续扩展。
 - PT_TT 的结构体数量以有效 AI 点位计数。除 EQ、DET、DET_O2 外，每个有效 AI 点位独占一个结构体，通讯表 B 列写入该点的 `TagName-SCADA`，同一设备的多个 AI 点位以各自属性点位区分并分别占用结构体。
 - DET_O2 识别兼容现有 IO 详情表的 `Equipment=DET` 写法。Equipment ID 或 TagName-SCADA 含独立 `_O2_` 段时归入 DET_O2，按 Equipment ID 合并后写入 `DET_O2_01`；普通 DET 写入 `DET01` 起始 Sheet。`O2` 仅按独立分隔字段识别，不会把 `SO2` 等气体名称误判为氧气 DET。
+- 400H 和 1500H 的氧气侦测器表均沿用内置 `DET_O2_01` 的公式和样式。每张表 80 个结构体，每个结构体的 I/J 列通讯明细占 20 行（第 4–1603 行），名称取 A 列标签，地址按 F 列 62 字节步长计算。预报警和一段报警分别引用 `$L$19`（`.ALM0`）和 `$L$20`（`.ALM1`），取起始字节加 55 后的第 0、1 位。第 81 台接续到 `DET_O2_02` 的 DB58，扩展表仍使用氧气模板。
 - 由于名称识别存在误判可能，STEP7 通讯点表生成前显示 O2 DET 候选确认弹窗。候选按来源 Sheet 和行号列出并显示总数，用户取消勾选的候选通过临时排除键回到普通 DET 池；确认后才执行工作簿生成。
 - 每种已支持设备类型至少保留一张模板 Sheet。模板容量不足时按设备类型允许 DB 号段克隆 Sheet，并保留公式、样式、合并、列宽和行高。
 - 主用 DB 以 `CS-GMS-PLC.asc` 为准。EQ/SEI 使用 DB131，普通 DET 按 DB60–99 扩展，DET_O2 从 DB59 向 DB54 递减。风机、门禁、广播分别使用 DB211/212/213，扩展只分配尚未使用的共享预留 DB214–219。
@@ -745,7 +747,7 @@ PointCheckPage 数据流：
 - 导入 IO 详情表 Excel，提取设备 IO 信息
 - 展示盘柜数、设备数和 DI/DO/AI/AO 导入统计
 - 根据接线配置和 IO 数据导出设备样表，回导修订后生成信号拉线表 Excel
-- 通过 IO 端子对照表配置 DI、DO、AI、AO 的接线标签和 TB 端子编号。点数读取当前 PLC 的模块容量。样表和成品使用同一份配置查询起点接线。
+- 通过 IO 端子对照表配置 DI、DO、AI、AO 的 TB 端子编号。接线标签只读，点数读取当前 PLC 的模块容量。样表和成品使用同一份配置查询起点接线。
 ```
 
 接线列表合并 Zustand 中的设备类型、接线配置中预留的设备名称与导入 IO 表中的设备类型。按设备类型名称和别名归并，计算时使用 IO 详情表维护的点位定义。未找到定义的行保留并提示完善，Panel 自身报警不加入列表。
@@ -792,7 +794,11 @@ E 列同缆连续的同一点位自动合并，号码管引用合并首格，后
 
 DI、DO、AI、AO 分别使用当前 PLC 的 `diModuleSize`、`doModuleSize`、`aiModuleSize`、`aoModuleSize`，不累计已安装模块。默认标签使用 X、Y、A、B 区分四种信号。DI、DO 每个点位依次列出正端和负端。AI、AO 每个点位依次列出 `24V`、`+`、`-`、`0V`，接线标识与基号之间留一格空格。IO 序列按点位递增，同一 IO 点的接线行共用基号。TB 序列默认从 `TB1-1` 按接线行递增。编辑或粘贴时，先校验整批变更，再提交编号规则并重新生成表格。配置使用 `localStorage` 键 `signalTerminalBlockTemplates`，支持 JSON 导入导出。版本 6 的 AI、AO 模板保留 TB 起始编号，后续手动设置的 TB 编号定位到原点位的对应正端或负端。
 
-信号拉线页用对照表的实际行建立按 IO 类型区分的查询。匹配保留完整站槽、点位和接线端，只归一化大小写、接线端前的空格及全角字符和负号。一个标签对应不同 TB 编号时留空。只对接在 IO 端子上的线芯查询。DO 直连底座、LAU 继电器常闭触点、X10/X11 独立供电及空行均留空。成品用目标设备的 J 列接线和当前配置重算 K 列。IO 详情表导出保持原规则。
+IO 列固定为 T1S1 的标准序列，只允许选择和复制。仅 TB 列接受编辑及粘贴，单填 TB2 时保留原端子序号及后缀。JSON 仍使用版本 7，旧配置中自定义的 IO 序列不再参与匹配，保留 TB 设置并导出标准 IO 序列。
+
+`parseIODetails` 在过滤设备前逐柜统计 IO-List 中各站最大 S 号，优先读取 I 列 STATION/SLOT，无法解析时取 H 列标签。空点、取消点和其他类型模块均计入。按 T 数值排序，累加前面各站的最大 S 号作为本站偏移。站槽使用外部接线编号，不读取物理槽号。样表与成品按设备盘柜、J 列实际站槽、IO 类型、模块内点位和接线端查询。在对应模板的 TB 数字排号上加本站偏移和 S 减一，保留端子排号补零宽度、排内序号及后缀。例如 TB2-1 从 T1S1 到 T1S8 变为 TB9-1，若该站止于 S8，则 T2S1 对应 TB10-1。
+
+匹配归一化大小写、接线端前的空格、全角字符和负号。非数字排号仅在首模块保留原值，无法确定后续排号时留空。DO 直连底座、LAU 继电器常闭触点、X10/X11 独立供电、空行及无唯一匹配时均留空。成品用各目标设备的 J 列接线和当前配置重算 K 列。IO 详情表导出保持原规则。
 
 - 以 IO 详情的设备类型配置和预设为基准，同一 `Equipment ID` 的各类点位归入同一设备，默认使用同一根电缆。用 `Equipment` 匹配设备类型，用 `TYPE` 及从 `TagName-SCADA` 去掉完整设备名称后得到的后缀核对预设点位。点位不符、未知设备或线型、可用线芯不足时列出源 Sheet、行号及需补充的配置，并中止导出。
 - 设备类型仅配置一个 IO 点且设备只有一个同类型有效点时允许后缀不匹配。接线设置和样表映射使用配置的点位角色，E 列公式保留实际 IO TagName。
@@ -935,9 +941,9 @@ IO注释同步：
 
 DET/UDT注释写入：
 - `Step7BlockNumbers.ts` 统一维护设备类型允许的 DB 号段和连续扩展校验。对迁移后的源码、通讯表实际 DB 和补齐结果校验类型号段。确认和执行整块扩展时重新校验起始号、连续容量及源码占用。
-- DET通讯Sheet按B:E判断，UDT通讯Sheet按B:D判断；范围内任一单元格带删除线时将该PLC-Tagname映射为空注释
-- DET严格校验B2=IO-LIST-Tagname、E2=PLC-Tagname；UDT严格校验B2=IO-LIST-Tagname、C2=PLC-Tagname
-- DET使用E/F列、UDT使用C/D列确定结构体名称及实际DB；源码中对应已有DB数量不足时，从同结构模板复制缺失声明和该结构体的全部BEGIN初值
+- DET 通讯 Sheet 按 B:E 判断，UDT 按 B:D 或 B:F 判断。范围内任一单元格带删除线时将该 PLC-Tagname 映射为空注释。
+- DET 和 UDT 均校验 B2=IO-LIST-Tagname。DET 校验 E2=PLC-Tagname，UDT 校验 C2 或 E2 为唯一 PLC-Tagname，兼容 EQ 的 PLC_Tagname。A 列不参与匹配。
+- DET 使用 E/F 列、UDT 使用 C/D 或 E/F 列确定结构体名称及实际 DB。源码中对应已有 DB 数量不足时，从同结构模板复制缺失声明和该结构体的全部 BEGIN 初值。
 - 缺失声明只插入对应DB的外层END_STRUCT之前，缺失初值只插入END_DATA_BLOCK之前；DATA_BLOCK、TITLE、属性、STRUCT、BEGIN、END_DATA_BLOCK及块间文本保持原样
 - 补齐范围以源码已有DB为边界；通讯表中的其他DB不创建、不修改并记录为跳过，新增完整DB仍走带编号确认的安全扩展流程
 - DET/UDT 确认扩展后只保存待执行的扩展参数，不克隆源码、不执行注释写入，也不展示可复制/下载结果；再次点击“写入注释”后才一次性执行 DB 扩展、声明/初值补齐与注释同步并生成最终文本
@@ -1055,7 +1061,7 @@ UDT说明：
 | `deviceTypes` | JSON 数组，设备类型配置（含自定义） | 应用启动时自动加载 |
 | `signalTableConfig` | JSON 对象，信号拉线表接线配置 | 信号拉线表页面手动加载 |
 | `signalTableImport` | JSON 对象，信号拉线导入数据 | 信号拉线表页面手动保存 |
-| `signalTerminalBlockTemplates` | 版本化 JSON 对象，分别保存 DI、DO、AI、AO 的 IO 标签和 TB 端子编号序列 | 信号拉线表页面自动保存 |
+| `signalTerminalBlockTemplates` | 版本化 JSON 对象，保存 DI、DO、AI、AO 的 TB 序列，IO 标签固定并保留兼容字段 | 信号拉线表页面自动保存 |
 | `powerCableImport` | JSON 对象（fileName, parsedAt, sheets, cableColumn） | 电力拉线表页面手动保存 |
 
 ### 9.2 存储结构

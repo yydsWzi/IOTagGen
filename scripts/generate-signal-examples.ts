@@ -5,7 +5,7 @@ import JSZip from 'jszip';
 import { readDetectorPanelTable } from '../src/export/tools/DetectorPanelTable';
 import * as XLSX from 'xlsx-js-style';
 import type { WiringSettings } from '../src/components/WiringDeviceConfig';
-import type { ImportedIODetail } from '../src/export/tools/IODetailParser';
+import { parseIODetails, type ImportedIODetail } from '../src/export/tools/IODetailParser';
 import { planSignalCables } from '../src/export/tools/SignalCablePlan';
 import { applySignalPreset, calculateSignalCable, defaultSignalCableOptions, parseSignalCable } from '../src/export/tools/SignalCableSizing';
 import type { SignalCableOptions } from '../src/export/tools/SignalCableSizing';
@@ -13,8 +13,8 @@ import { appendSignalExamples, buildSignalSample, buildSignalWorkbooks, readSign
 import { generateDevicePoints } from '../src/export/tools/TagNameGenerator';
 import { PRESET_DEVICE_TYPES } from '../src/types';
 import type { DeviceTypeConfig } from '../src/types';
-import { createTerminalMapping, createTerminalNumberLookup, updateTerminalMapping } from '../src/components/signalCable/terminalMapping';
-import { SIGNAL_CABLE_COLUMNS as C, SIGNAL_CABLE_HEADERS as HEADERS } from '../src/export/template/WorkbookTemplateContract';
+import { createTerminalMapping, createTerminalNumberLookup, readTerminalMapping, terminalRows, updateTerminalNumber } from '../src/components/signalCable/terminalMapping';
+import { IO_DETAIL_COLUMNS as IO, IO_DETAIL_HEADERS, SIGNAL_CABLE_COLUMNS as C, SIGNAL_CABLE_HEADERS as HEADERS } from '../src/export/template/WorkbookTemplateContract';
 
 const cabinet = 'RIO-Panel-03';
 const doConnection: WiringSettings['doConnection'] = {
@@ -270,10 +270,21 @@ assert.ok(cells('LAU', 'K').some(cell => cell.v === 'TB1-2'));
 assert.equal(terminalNumber('AI', ' t1s1a0 24v '), 'TB1-1');
 assert.equal(terminalNumber('AI', 'T1S1A0 −'), 'TB1-3');
 assert.equal(terminalNumber('AO', 'T1S1B0+'), 'TB1-2');
-assert.equal(terminalNumber('DI', 'T1S2X00+'), '');
-const duplicateLabels = updateTerminalMapping(createTerminalMapping(), 'DI', 'io', 1, 'T1S1X00+', '+')!;
-assert.equal(createTerminalNumberLookup(duplicateLabels, pointCounts)('DI', 'T1S1X00+'), '');
-const customMapping = updateTerminalMapping(createTerminalMapping(), 'DI', 'tb', 0, 'TB-X-09', '+')!;
+assert.equal(terminalNumber('DI', 'T1S2X00+'), 'TB2-1');
+assert.equal(terminalNumber('DI', 'T1S2X31-'), 'TB2-64');
+assert.equal(terminalNumber('DI', 'T1S2X32-'), '');
+assert.equal(terminalNumber('DO', 'T1S2X00+'), '');
+assert.equal(terminalNumber('DO', 'T1S12Y02-'), 'TB12-6');
+assert.equal(terminalNumber('AI', 'T1S2A0 0V'), 'TB2-4');
+assert.equal(terminalNumber('AO', 'Ｔ１Ｓ２Ｂ０ −'), 'TB2-3');
+assert.equal(terminalNumber('DI', 'T1S0X00+'), '');
+const oldConfig = createTerminalMapping();
+oldConfig.profiles.DI.io[0].prefix = 'T8S3X';
+oldConfig.profiles.DI.tb[0].prefix = 'TB02-';
+const restored = readTerminalMapping(JSON.stringify(oldConfig));
+assert.equal(terminalRows(restored, 'DI', 2)[2].io, 'T1S1X01+');
+assert.equal(createTerminalNumberLookup(restored, pointCounts)('DI', 'T1S2X01+'), 'TB03-3');
+const customMapping = updateTerminalNumber(createTerminalMapping(), 'DI', 0, 'TB-X-09')!;
 const customNumbers = createTerminalNumberLookup(customMapping, pointCounts);
 const exportedSample = buildSignalSample(devices, undefined, terminalNumber);
 const directSample = exportedSample.Sheets[exportedSample.SheetNames[0]];
@@ -361,6 +372,45 @@ reusedSample.Sheets.Alarm.K3.v = '旧样表中的编号';
 const reusedFinal = buildSignalWorkbooks(reusedDevices, reusedSample, undefined, terminalNumber).Sheets[cabinet];
 assert.equal(reusedFinal.K3.v, 'TB1-1');
 assert.equal(reusedFinal['K' + (3 + alarmDevice.cores.length)].v, 'TB1-7');
+
+// 跨站用整柜槽位计算，不能按拉线设备、点位数或样表第一台设备推算。
+const stationBook = XLSX.utils.book_new();
+function stationRow(stationSlot: string, terminal: string, id = '') {
+  const row: string[] = [];
+  row[IO.stationSlot.index] = stationSlot;
+  row[IO.panelWireNegative.index] = terminal;
+  row[IO.ioType.index] = terminal.includes('Y') ? 'DO' : 'DI';
+  row[IO.ioAddress.index] = terminal.includes('Y') ? 'Q0.0' : 'I0.0';
+  row[IO.tagName.index] = id;
+  row[IO.equipment.index] = id ? alarm.name : '';
+  row[IO.equipmentId.index] = id;
+  return row;
+}
+XLSX.utils.book_append_sheet(stationBook, XLSX.utils.aoa_to_sheet([IO_DETAIL_HEADERS,
+  stationRow('T2S1', 'T2S1X00', 'AL001'), stationRow('T1S8', 'T1S8X00', 'AL002'),
+  stationRow('T1S2', 'T1S2X03', 'AL003'), stationRow('T1S1', 'T1S1X00', 'AL004'),
+  stationRow('T2S4', 'T2S4Y00-'), stationRow('', 'T3S1X00', 'AL005'),
+]), cabinet + '_IO');
+XLSX.utils.book_append_sheet(stationBook, XLSX.utils.aoa_to_sheet([IO_DETAIL_HEADERS,
+  stationRow('T1S3', 'T1S3Y00-'), stationRow('T2S1', 'T2S1X00', 'AL006'),
+]), secondCabinet);
+const imported = parseIODetails(XLSX.read(XLSX.write(stationBook, { type: 'buffer', bookType: 'xlsx' }), { cellStyles: true }));
+const shifted = updateTerminalNumber(createTerminalMapping(), 'DI', 0, 'TB2')!;
+const lookup = createTerminalNumberLookup(shifted, pointCounts, imported.terminalStationOffsets);
+assert.equal(lookup('DI', 'T1S1X00+', cabinet), 'TB2-1');
+assert.equal(lookup('DI', 'T1S8X00+', cabinet), 'TB9-1');
+assert.equal(lookup('DI', 'T2S1X00+', cabinet), 'TB10-1');
+assert.equal(lookup('DI', 'T3S1X00+', cabinet), 'TB14-1');
+assert.equal(lookup('DI', 'T2S1X00+', secondCabinet), 'TB5-1');
+const across = plan(imported.details, alarm.name, defaultSignalCableOptions(alarm.name));
+assert.deepEqual(across.issues, []);
+const acrossSample = buildSignalSample(across.devices, undefined, lookup);
+assert.equal(acrossSample.Sheets.Alarm.K3.v, 'TB10-1');
+const acrossFinal = buildSignalWorkbooks(across.devices, acrossSample, undefined, lookup);
+const writtenAcross = readSignalSample(XLSX.write(acrossFinal, { type: 'array', bookType: 'xlsx' }));
+assert.deepEqual([3, 5, 7, 9, 11].map(row => writtenAcross.Sheets[cabinet]['K' + row].v),
+  ['TB10-1', 'TB9-1', 'TB3-7', 'TB2-1', 'TB14-1']);
+assert.equal(writtenAcross.Sheets[secondCabinet].K4.v, 'TB5-2');
 
 const legacy = XLSX.utils.book_new();
 for (const device of groupedDevices) {

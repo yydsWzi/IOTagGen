@@ -49,7 +49,7 @@ export function readDetectorCommunicationWorkbook(workbook: XLSX.WorkBook): Map<
     const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
     for (let row = 2; row <= range.e.r; row++) {
       const id = getExcelCellString(cellAt(sheet, row, 4)).toUpperCase();
-      if (!id) continue;
+      if (!id || id === 'SPARE_DET') continue;
       if (!DET_ID.test(id)) throw new Error(`${sheetName}!E${row + 1} 的 PLC-Tagname「${id}」格式错误，应为 DET编号、DET_O2_编号 或 DET_TAPE_编号`);
       const kind = classify(id);
       if (!kind) continue;

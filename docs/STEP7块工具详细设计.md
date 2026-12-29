@@ -94,6 +94,8 @@ restoreImportedStrikethrough(workbook);
 
 ### 3.3 匹配与唯一性
 
+- STEP7 通讯设备 Sheet 在生成时把同一个 IO 标签写入 A 列 `SCADA-Tagname` 和 B 列 `IO-LIST-Tagname`，空设备行的两列均留空。模板中引用 A 列的公式保持原样。
+- DB、FC 读取通讯表时始终从 B 列取 IO 标签，从各自支持的 C 或 E 列 `PLC-Tagname` 取结构体名。A 列不参与结构体识别、回退匹配或取消判断。TAPE 和区域隔离独立对照表仍以其 A 列匹配通讯表 B 列。
 - PLC 结构体编号匹配不允许重复。
 - 有效通讯 B 列 TagName 不允许重复。
 - IO 匹配必须按各工具指定的 O 列 TagName 或 R 列 Equipment ID 精确匹配。
@@ -123,7 +125,7 @@ restoreImportedStrikethrough(workbook);
 |---|---|---|---|---|
 | IO 注释同步 | 不处理 FC | 无 | 源码已有 DB | 无固定结构体 DB |
 | DET DB 注释 | 源码已有 DB；完整扩展由用户确认起始 DB | 无 | 通讯 F 列校验实际 DB | 每完整 DB 为 1 SPARE + 最多 80 DET |
-| UDT DB 注释 | 源码已有 DB；完整扩展由用户确认起始 DB | 无 | 通讯 D 列校验实际 DB | 每 DB 容量从源模板动态识别 |
+| UDT DB 注释 | 源码已有 DB；完整扩展由用户确认起始 DB | 无 | 通讯 D 或 F 列校验实际 DB | 每 DB 容量从源模板动态识别 |
 | 侦测器 FC | 普通 DB/FC60–99，氧气 DB/FC54–59；通讯 F 列 DB 号同时决定结构体 DB 和外层 FC | 下拉 FC101/102/103/104/106/107/108/110；氧气斜率 FC109 | 通讯 F 列 `DB号-起始字节` | LAU 默认 DB201.SPARE、GE 默认 DB221.SPARE、隔离默认 DB5 |
 | EMO FC | FC121 | FC120 | DB121 | 输入 DB3；LAU/GE 空接口重置为 DB201.SPARE/DB221.SPARE |
 | LAU FC | FC201 | FC200 | DB201 | 输出 DB4、TEST DB3、无 TEST 回退 DB5 |
@@ -217,12 +219,12 @@ restoreImportedStrikethrough(workbook);
 | 列 | 含义 |
 |---|---|
 | B | IO-LIST-Tagname，作为注释来源 |
-| C | PLC-Tagname，UDT 结构体名称 |
-| D | 实际 DB 或 `DB号-起始字节` |
+| C 或 E | PLC-Tagname，UDT 结构体名称 |
+| D 或 F | PLC-Tagname 右侧的实际 DB 或 `DB号-起始字节` |
 
 - B2 必须为 `IO-LIST-Tagname`。
-- C2 必须为 `PLC-Tagname`。
-- B:D 任一单元格带删除线时，目标声明保留但注释清空。
+- C2 或 E2 必须有唯一的 `PLC-Tagname`，兼容 EQ 的 `PLC_Tagname`。带联锁列的 EMO、UVIR 采用 E/F，旧版 C/D 仍可读取。
+- 从 B 列到实际 DB 列（B:D 或 B:F）任一单元格带删除线时，目标声明保留但注释清空。
 
 #### Sheet 映射
 
@@ -239,7 +241,7 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 
 - 每个源 DB 必须以一个 SPARE 开始，并至少包含一个实际 UDT。
 - 补齐只发生在源码已有 DB；其他通讯 DB 记录跳过。
-- 源码和通讯表 D 列 DB 均须通过[按设备类型划分的号段校验](STEP7块编号占用清单.md#db-工具)。新增完整 DB 必须二次确认未占用编号，其中 DB214–219 为风机、门禁、广播共享预留。
+- 源码和通讯表 D 或 F 列 DB 均须通过[按设备类型划分的号段校验](STEP7块编号占用清单.md#db-工具)。新增完整 DB 必须二次确认未占用编号，其中 DB214–219 为风机、门禁、广播共享预留。
 - EQ/SEI 使用 DB131。源码和通讯 D 列中的旧 DB11、DB130 先按设备类型迁移至 DB131，再校验号段和冲突。
 - 确认扩展后只暂存待执行参数，不克隆源码、不写入注释且不生成最终复制/下载结果；再次点击“写入注释”后才执行 DB 扩展、声明、初值补齐与注释同步。
 - 修改 UDT 编号、结构体容量或初值格式时必须同时验证声明与全部初值都被克隆。
@@ -266,6 +268,7 @@ GE 关键字必须统一复用 `Step7DeviceSheetUtils.ts`，不得在 UDT 和 GE
 | F | `DB号-结构体起始字节` | 不变 |
 
 - B2=`IO-LIST-Tagname`，E2=`PLC-Tagname`。
+- 内置模板中的 `SPARE_DET` 是预留结构体，跳过该行。
 - B 为空或带删除线时删除对应网络。
 - F 列 DB 号同时驱动 DET 结构体引用和当前外层 FC 号。
 - 普通/TAPE 结构体步长按 56 字节校验，氧气按 62 字节校验。有效 PLC-Tagname 的格式为 `DET编号`、`DET_O2_编号` 或 `DET_TAPE_编号`；取消行（B 列空白或删除线）不要求填写有效 F 列。

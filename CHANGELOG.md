@@ -2,6 +2,14 @@
 
 ## 未发布
 
+## v1.16.0
+
+- 修复氧气侦测器预报警与一段报警标签重复的问题，分别生成 `.ALM0` 和 `.ALM1`，保留原有 A 列引用。
+- 独立目录发布时同步更新本机固定名称的便携版，保留原桌面快捷方式，并校验版本与文件内容。
+- 更新 STEP7 通讯点表的氧气侦测器模板。`DET_O2_01` 和扩展表按每台 20 行生成通讯明细，修复旧模板尾部的 `#REF!` 引用。
+- STEP7 通讯点表的设备行同步写入 A 列 SCADA-Tagname 和 B 列 IO-LIST-Tagname，保留原公式对 A 列的引用。DB、FC 工具按 C 或 E 列的 PLC-Tagname 识别结构体。修复 UDT 读取 EMO、UVIR 和 EQ 模板、侦测器 FC 读取 SPARE_DET 预留行及扩表时结构体编号被误改的问题。
+- 修复信号拉线表仅匹配 T1S1 的问题。样表和成品按每柜 IO-List 站槽连续递增 TB 排号，换站接续前站末槽。IO 接线标签固定只读，仅 TB 列允许编辑、粘贴和续编。导入旧配置时保留 TB 规则，恢复标准 IO 序列。
+
 ## v1.15.0（2026-12-27）
 
 Windows x64 安装版与便携版可从 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.15.0) 或 [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.15.0) 下载。

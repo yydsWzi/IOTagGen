@@ -219,7 +219,7 @@ function appendDevice(sheet: XLSX.WorkSheet, device: SignalCableDevice, start: n
       const markerSuffix = core.label ? ' ' + core.label : '';
       text(C.marker, tag + markerSuffix, `${ref(C.tag, activeTagRow)}&${quote(markerSuffix)}`);
       text(C.originTerminal, core.terminal);
-      if (core.terminalKind && terminalNumber) text(C.terminalNumber, terminalNumber(core.terminalKind, core.terminal));
+      if (core.terminalKind && terminalNumber) text(C.terminalNumber, terminalNumber(core.terminalKind, core.terminal, device.cabinet));
     }
     if (!previous || previous.segment !== core.segment) {
       for (const col of cableColumns) merge(col, activeCableRow, row - 1);
