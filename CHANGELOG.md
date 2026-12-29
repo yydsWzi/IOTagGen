@@ -2,7 +2,9 @@
 
 ## 未发布
 
-## v1.16.0
+## v1.16.0（2026-12-29）
+
+Windows x64 安装版与便携版可从 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.16.0) 或 [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.16.0) 下载。
 
 - 修复氧气侦测器预报警与一段报警标签重复的问题，分别生成 `.ALM0` 和 `.ALM1`，保留原有 A 列引用。
 - 独立目录发布时同步更新本机固定名称的便携版，保留原桌面快捷方式，并校验版本与文件内容。
