@@ -24,7 +24,7 @@ npm.cmd run build
 - 发布时先阅读 [版本与发布计划](docs/ReleasePlan.md)，同步 `package.json`、`package-lock.json` 和对应版本的更新日志。验证后按发布提交构建 Windows 安装版和便携版，并让 Git 标签、EXE 版本和 GitHub Release 对应同一个版本。
 - 将两个 EXE 和该版本的发布说明上传到 GitHub Releases，核对公开下载链接和附件校验值。发布成功后在 `CHANGELOG.md` 记录实际发布日期和 Release 链接。
 - Gitee 新版本须上传与 GitHub 同一构建的便携版和安装版 EXE。发行说明正文从首次发布起同时提供「Gitee 国内下载」和「GitHub 下载」，每个平台各列便携版、安装版两个直链。按[下载入口验收](docs/ReleasePlan.md#gitee-下载入口验收)核对四个链接、附件和 SHA-256。
-- 仅在 Gitee 附件配额不足时，按[配额处理流程](docs/ReleasePlan.md#gitee-附件配额不足)从最早仍有附件的版本开始逐个移除 Gitee 附件，空间足够即停止。沿用已验证的 GitHub 直链，无需重复添加。正文只清理因移除附件而失效的 Gitee 直链。
+- 仅在 Gitee 附件配额不足时，按[配额处理流程](docs/ReleasePlan.md#gitee-附件配额不足)从最早仍有附件的版本开始，按版本移除该版全部 Gitee 上传附件。每清完一个版本就重试新版上传，空间足够即停止。沿用已验证的 GitHub 直链，无需重复添加。正文只清理因移除附件而失效的 Gitee 直链。
 - Windows 正式发布默认使用 `dist/electron/`。需要在独立目录打包时，保留原有产物，并在交付时给出本次上传的两个本地 EXE 的绝对路径，标明哪个可直接运行。
 - 每次 Windows 发布都必须用本次发布的便携版更新固定文件 `D:\Dreamlu\Desktop\VibeCoding\IOTagGen\dist\electron\PLC IO工具.exe`。独立目录打包后执行 `npm.cmd run release:portable`，核对固定文件版本及 SHA-256 与发布附件一致，确认桌面快捷方式仍指向固定文件。目标正确时保留原快捷方式。固定文件更新或验证失败时不得将本地更新标记为完成。
 

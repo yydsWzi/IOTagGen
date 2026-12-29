@@ -4,6 +4,8 @@
 
 ## v1.16.1（2026-12-29）
 
+Windows x64 便携版和安装版可从 [Gitee 国内下载](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.16.1) 或 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.16.1) 获取。
+
 - 修复侦测器 FC 干接点地址串位。故障、预报警、一段、二段分别写入 L0.0、L0.1、L0.2、L0.3，生成前核对 CALL 接口和输入段。
 - 修复侦测器 FC 生成时将 SAVE/BEC 收尾网络移到设备调用之前，以及迁移到新 FC 并补齐设备时重复生成网络的问题。建议用原始模板重新生成并复核旧版输出。
 - 表格控件在系统深色和浅色主题下统一使用浅色底和深色文字，增强只读单元格、可编辑项与校验提示的可读性。
@@ -54,7 +56,7 @@ Windows x64 安装版与便携版见 [GitHub Release](https://github.com/yydsWzi
 
 ## v1.12.0（2026-12-17）
 
-提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.12.0) · [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.12.0)
+Windows x64 [便携版](https://github.com/yydsWzi/IOTagGen/releases/download/v1.12.0/PLC.IO.1.12.0.exe)和[安装版](https://github.com/yydsWzi/IOTagGen/releases/download/v1.12.0/PLC.IO.Setup.1.12.0.exe)由 GitHub 提供。[Gitee 发行页](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.12.0)保留源码和下载链接。
 
 - 信号拉线表的普通 AI 默认勾选独立 0V 使用四芯，逐点取消后使用三芯；独立 0V 和两线制互斥，手填线型余芯不再自动补位。
 - 备注改变有效设备点位时，按备注和点位分组确认线型，支持继承原配置、手动拼缆、建议线型及分组折叠。LAU 附属测试按钮无需单独配置。
