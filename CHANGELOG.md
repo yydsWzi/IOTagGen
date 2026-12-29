@@ -2,6 +2,12 @@
 
 ## 未发布
 
+## v1.16.1（2026-12-29）
+
+- 修复侦测器 FC 干接点地址串位。故障、预报警、一段、二段分别写入 L0.0、L0.1、L0.2、L0.3，生成前核对 CALL 接口和输入段。
+- 修复侦测器 FC 生成时将 SAVE/BEC 收尾网络移到设备调用之前，以及迁移到新 FC 并补齐设备时重复生成网络的问题。建议用原始模板重新生成并复核旧版输出。
+- 表格控件在系统深色和浅色主题下统一使用浅色底和深色文字，增强只读单元格、可编辑项与校验提示的可读性。
+
 ## v1.16.0（2026-12-29）
 
 Windows x64 安装版与便携版可从 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.16.0) 或 [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.16.0) 下载。

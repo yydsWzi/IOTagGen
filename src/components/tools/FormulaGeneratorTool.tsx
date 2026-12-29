@@ -294,7 +294,7 @@ export const FormulaGeneratorTool = () => {
               copyPaste={true}
               undo={true}
               licenseKey="non-commercial-and-evaluation"
-              className="[&_td]:!bg-white [&_td]:!text-black [&_th]:!bg-gray-500 [&_th]:!text-white [&_.htCore]:!text-black [&_.htCore]:!text-sm [&_.current-row_0>td]:!bg-blue-50 [&_.area]:!bg-blue-50"
+              className="[&_.htCore]:!text-sm [&_.area]:!bg-blue-50"
               afterChange={(changes) => {
                 if (changes) {
                   setSuffixData(hotTableRef.current?.hotInstance?.getData() as (string | null)[][]);

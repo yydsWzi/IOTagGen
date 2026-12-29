@@ -276,6 +276,7 @@ const HelpPage = () => {
             <div className="space-y-8">
               <section id="quick-start">
                 <h3 className="text-xl font-semibold text-white mb-4">快速开始</h3>
+                <p className="mb-4 text-gray-300">表格控件使用浅色背景和深色文字。切换系统深浅主题时，表格仍保留原有的校验高亮和可编辑状态。</p>
                 <p className="mb-4 text-gray-300">桌面版标题栏移出屏幕时，按 Alt + Tab 选中本程序，再按 Ctrl + Alt + Home，或选择「视图 → 复位窗口页面」。窗口会回到主屏居中，页面缩放恢复为 100%，当前内容保留。</p>
                 <ol className="text-gray-300 space-y-2 list-decimal list-inside">
                   <li>选择PLC类型（西门子或AB）</li>
@@ -1158,7 +1159,9 @@ const HelpPage = () => {
                     <ul className="text-gray-400 text-xs mt-2 space-y-1">
                       <li>• 普通 DET 使用 DB/FC60–99，DET_O2 使用 DB/FC54–59，两类可同批处理。DET_TAPE 单独生成，F 列填写工程确认的可用编号。通讯点表 B 列为 IO-LIST-Tagname，E 列为 PLC-Tagname，F 列为 DB 号和结构体起始字节。</li>
                       <li>• 内部 FC 下拉会同步 CALL FC 及 LAU/GE 接口数量，GE 空接口使用 DB221.SPARE；氧气结构可勾选 FC109 斜率专属调用，ALM_MODE 自动为 1</li>
-                      <li>• DET 预设支持单模拟量、二段干接、一二段干接、一二故障干接；IO-List O 列精确匹配，_PV 必须为 PIW；_A0/_A1/_A2/_SF 分别写入 ALM0/1/2/FLT 对应的 L 输入，I 位地址转换到 DB3</li>
+                      <li>• DET 预设支持单模拟量、二段干接、一二段干接、一二故障干接。按 IO-List O 列精确匹配，_PV 必须为 PIW，干接点的 I 位地址转换到 DB3。</li>
+                      <li>• 故障 _SF → FLT_IN（L0.0），预报警 _A0 → ALM0_IN（L0.1），一段 _A1 → ALM1_IN（L0.2），二段 _A2 → ALM2_IN（L0.3）。未启用的接口使用 DB5.DBX 0.0。若提示接口不匹配，请检查源码的 CALL 参数和每个 L 位前的 A/AN 输入指令。</li>
+                      <li>• 复核旧版生成的源码时，请同时检查干接点地址和网络顺序。若原模板的 SAVE/BEC 收尾网络已移到设备调用前，请使用原始模板重新生成。</li>
                       <li>• 预设需要的报警点未在 IO 表找到时，对应 L 输入使用 DB5.DBX 0.0 并在结果日志列为警告；PV 缺失、IO 点 O:R 带删除线、地址非法、重复或 Description 不完整仍中止</li>
                       <li>• 每次生成均会在应用日志目录写入 DET_FC_*.txt 详细处理日志；点击“打开详细日志”可使用系统默认文本程序查看，浏览器运行时则下载并打开日志 TXT</li>
                       <li>• TAPE 需要额外 A:F 对照表，但不读取 IO-List；未勾选模式2使用 AI_IN，勾选模式2使用 ALM0/1/2_IN 与 FLT_IN，TITLE 注释直接使用通讯表 B 列值。TAPE及区域隔离模板均以数据Sheet作为第一个工作表、说明Sheet置后，数据Sheet第2行是自动忽略的填写说明，实际数据从第3行开始</li>

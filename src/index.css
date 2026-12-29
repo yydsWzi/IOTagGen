@@ -49,8 +49,9 @@ html.app-busy body * {
   border-bottom: 2px solid #64748b;
 }
 
-.terminal-mapping-grid .handsontable td.htDimmed {
-  background-color: #f1f5f9;
+.ht-wrapper.handsontable {
+  --ht-read-only-color: #334155;
+  --ht-cell-read-only-background-color: #f1f5f9;
 }
 
 .point-check-grid .handsontable td.point-check-row-missing {

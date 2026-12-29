@@ -255,7 +255,7 @@ export const IOTableGenerator = () => {
               copyPaste={true}
               undo={true}
               licenseKey="non-commercial-and-evaluation"
-              className="!bg-gray-800 [&_.handsontable]:!bg-gray-800 [&_td]:!bg-gray-700 [&_th]:!bg-gray-600 [&_.htDimmed]:!text-gray-400 [&_.current-row_0>td]:!bg-gray-600/50 [&_.current-col_0>td]:!bg-gray-600/50 [&_.htCore]:!text-white [&_.htCore]:!text-sm"
+              className="[&_.htCore]:!text-sm"
               afterChange={(changes) => {
                 if (changes) {
                   setInputData(hotTableRef.current?.hotInstance?.getData() as (string | null)[][]);

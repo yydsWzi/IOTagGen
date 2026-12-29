@@ -64,6 +64,8 @@ flowchart TD
 | 思维导图导出 | xmind-generator + jszip | 将报警组完整父子关系和 Comment 节点备注打包为 `.xmind` 文件 |
 | 桌面打包 | Electron | 可选，打包为 Windows EXE |
 
+应用在 `src/main.tsx` 渲染前将 Handsontable 默认主题固定为浅色，避免系统切到深色时背景与业务文字不匹配。`src/index.css` 统一设置只读前景色和底色，校验状态及原表填充色由各表格单独指定。该设置不改变系统主题或导出文件的样式。
+
 ## 3. Route Definitions
 
 应用为 SPA，通过 `MainPage` 组件内的 `activeTab` 状态切换页面，并未使用 URL 路由。`App.tsx` 仅负责加载 Zustand 持久化数据后渲染 `MainPage`。
@@ -990,6 +992,7 @@ STEP7 DB/FC 其他处理工具由 `Step7ToolLogBridge` 观察工具页面的处�
 - 解析一个或多个 FUNCTION FC ... END_FUNCTION；普通 DET 与 DET_O2 可混合，DET_TAPE 必须独立处理
 - 通讯表 B/E/F 列提供 IO TagName、结构体名称和 DB-起始字节；外层 FC、DET 引用、SPN_LO/SPN_HI 均由 F 列驱动
 - 普通 DET/DET_O2 从 IO-List O/J/P 列读取 PIW、I 位和 _PV Description；`_A0/_A1/_A2/_SF` 分别映射到 `ALM0_IN/ALM1_IN/ALM2_IN/FLT_IN` 的 L 输入。预设所需数字报警点缺失时使用 `DB5.DBX 0.0` 并记录警告；PV 缺失、O:R 删除线、重复或已匹配地址非法整次中止
+- 侦测器网络按 CALL 接口校验 FLT_IN、ALM0_IN、ALM1_IN、ALM2_IN 分别绑定 L0.0、L0.1、L0.2、L0.3。每个 L 位只替换其独立输入指令的 DBX 地址，未启用的接口清回默认值。扩展 FC 时独立保存网络列表，避免新增设备重复追加。使用 `node scripts/check-detector-fc.cjs` 验证实际模板及错误输入。
 - 内部 FC 下拉同步 CALL 接口数量；氧气可使用 FC109；网络按每个外层 FC 80 个容量上限扩展
 - TAPE 额外使用 A:F 对照表和模式2切换，不读取 IO-List，TITLE 注释直接使用通讯表 B 列；区域隔离表可选且空值恢复 DB5.DBX 46.0–46.3。两个下载模板均将格式化数据Sheet置于第一位、说明Sheet置于第二位，数据Sheet第二行使用固定标记并由解析器跳过
 

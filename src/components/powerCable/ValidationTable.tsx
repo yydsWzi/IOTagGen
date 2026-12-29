@@ -364,17 +364,14 @@ export const ValidationTable = ({ validation, panels, onConfirm, onRevalidate, f
     }
 
     if (col === COL.POLES && isPhaseMismatch) {
-      cellProperties.className = '!text-blue-400 font-medium';
+      cellProperties.className = '!text-blue-700 font-medium';
     }
 
-    if (col === COL.CATEGORY) {
-      cellProperties.className = (isWarn ? 'text-yellow-400' : 'text-red-400') + ' !text-[10px]';
-    }
-    if (col === COL.MESSAGE) {
-      cellProperties.className = (isWarn ? 'text-yellow-300' : 'text-red-400') + ' !text-[10px]';
+    if (col === COL.CATEGORY || col === COL.MESSAGE) {
+      cellProperties.className = (isWarn ? '[--ht-read-only-color:#92400e]' : '[--ht-read-only-color:#b91c1c]') + ' !text-[10px]';
     }
     if (col === COL.MODEL) {
-      cellProperties.className = 'text-gray-400 !text-[10px]';
+      cellProperties.className = '!text-[10px]';
     }
 
     return cellProperties;

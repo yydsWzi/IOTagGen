@@ -13,7 +13,9 @@ import { createDetectorLog, openDetectorLog, type DetectorLogReference } from '.
 
 export type DetectorKind = 'normal' | 'oxygen' | 'tape';
 export interface DetectorCommunicationItem { id: string; tag: string; dbNumber: number; base: number; kind: DetectorKind; cancelled: boolean; }
-export interface DetectorIoItem { id: string; piw?: string; ai?: string; digital: Partial<Record<'ALM0_IN' | 'ALM1_IN' | 'ALM2_IN' | 'FLT_IN', string>>; description: string; warnings: string[]; }
+const DETECTOR_INPUT_BITS = { FLT_IN: '0.0', ALM0_IN: '0.1', ALM1_IN: '0.2', ALM2_IN: '0.3' } as const;
+const DETECTOR_TAG_INPUTS = { _SF: 'FLT_IN', _A0: 'ALM0_IN', _A1: 'ALM1_IN', _A2: 'ALM2_IN' } as const;
+export interface DetectorIoItem { id: string; piw?: string; ai?: string; digital: Partial<Record<keyof typeof DETECTOR_INPUT_BITS, string>>; description: string; warnings: string[]; }
 export interface TapeItem { tag: string; values: Partial<Record<'AI_IN' | 'ALM0_IN' | 'ALM1_IN' | 'ALM2_IN' | 'FLT_IN', string>>; }
 export interface IsolationItem { tag: string; values: Partial<Record<'A1_ISO' | 'A2_ISO' | 'A1_I_ISO' | 'A2_I_ISO', string>>; }
 interface ParsedNetwork { body: string; id: string; dbNumber: number | null; }
@@ -118,7 +120,7 @@ export function readDetectorIoWorkbook(workbook: XLSX.WorkBook, communication: M
       const item = result.get(expectedPoint.id) || { id: expectedPoint.id, digital: {}, description: '', warnings: [] }; const address = getExcelCellString(cellAt(sheet, row, IO_DETAIL_COLUMNS.ioAddress.index));
       try {
         if (expectedPoint.suffix === '_PV') { if (communication.get(expectedPoint.id)?.kind !== 'tape') item.piw = parsePiw(address); item.description = getExcelCellString(cellAt(sheet, row, IO_DETAIL_COLUMNS.description.index)).trim().replace(/_当前值\s*$/, '').trim(); if (!item.description) throw new Error('PV Description 为空或去除 _当前值后为空'); }
-        else item.digital[{ _A0: 'ALM0_IN', _A1: 'ALM1_IN', _A2: 'ALM2_IN', _SF: 'FLT_IN' }[expectedPoint.suffix] as 'ALM0_IN'] = parseI(address);
+        else item.digital[DETECTOR_TAG_INPUTS[expectedPoint.suffix as keyof typeof DETECTOR_TAG_INPUTS]] = parseI(address);
       } catch (caught) { throw new Error(`${sheetName} 第 ${row + 1} 行 ${tagName}：${caught instanceof Error ? caught.message : '地址错误'}`); }
       result.set(expectedPoint.id, item);
     }
@@ -167,17 +169,53 @@ export function readIsolationWorkbook(workbook: XLSX.WorkBook, communication: Ma
 function parseFunctions(lines: string[]): ParsedFunction[] { const result: ParsedFunction[] = []; for (let i = 0; i < lines.length; i++) { const match = lines[i].match(/^\s*FUNCTION\s+FC\s+(\d+)\s*:/i); if (!match) continue; let end = i + 1; while (end < lines.length && !/^\s*END_FUNCTION\s*$/i.test(lines[end])) end++; if (end >= lines.length) throw new Error(`FC${match[1]} 缺少 END_FUNCTION`); const networkStarts: number[] = []; for (let row = i + 1; row < end; row++) if (/^\s*NETWORK\s*$/i.test(lines[row])) networkStarts.push(row); const networks: ParsedNetwork[] = []; for (let n = 0; n < networkStarts.length; n++) { const start = networkStarts[n]; const stop = networkStarts[n + 1] ?? end; const body = lines.slice(start, stop).join('\n'); const reference = body.match(/DET\s*:=\s*DB(\d+)\.([A-Za-z0-9_]+)/i); if (!reference && /\bDET\s*:=/i.test(body)) throw new Error(`FC${match[1]} 第 ${n + 1} 个网络的 DET 参数必须引用 DB号.结构体名`); const id = reference?.[2]?.toUpperCase() || ''; networks.push({ body, id, dbNumber: reference ? Number(reference[1]) : null }); } const first = networkStarts[0] ?? end; result.push({ number: Number(match[1]), start: i, end, prefix: lines.slice(i, first), networks, tail: lines.slice(end, end + 1) }); i = end; } if (!result.length) throw new Error('STL 源码中未找到 FUNCTION FC ... END_FUNCTION'); return result; }
 function renderFunction(fn: ParsedFunction, newline: string): string[] { const lines = [...fn.prefix]; fn.networks.forEach((network) => lines.push(...network.body.split('\n'))); lines.push(...fn.tail); return lines.map((line) => line.replace(/^(\s*FUNCTION\s+FC\s+)\d+(\s*:)/i, `$1${fn.number}$2`)); }
 function replaceParam(block: string, name: string, value: string): string { const regex = new RegExp(`(^\\s*${name}\\s*:=\\s*)([^,\\r\\n;)]+)([,)])`, 'im'); if (!regex.test(block)) throw new Error(`网络缺少参数 ${name}`); return block.replace(regex, `$1${value}$3`); }
-function replaceLocal(block: string, bit: string, address: string): string { const regex = new RegExp(`(^\\s*A(?:N)?\\s+)DB\\d+\\.DBX\\s+\\d+\\.\\d+\\s*;([\\s\\S]*?^\\s*=\\s*L\\s+${bit.replace('.', '\\.')}\\s*;)`, 'im'); if (!regex.test(block)) throw new Error(`网络缺少写入 L ${bit} 的输入段`); return block.replace(regex, `$1${address};$2`); }
+function writeDetectorInputs(block: string, id: string, values: DetectorIoItem['digital']): string {
+  const lines = block.split('\n');
+  const code = lines.map(line => line.split('//', 1)[0].trim());
+  const call = code.findIndex(line => /^CALL\s+FC\s+\d+\s*\(/i.test(line));
+  if (call < 0) throw new Error(`${id} 网络缺少 CALL FC`);
+  const end = code.findIndex((line, index) => index > call && /\)\s*;$/.test(line));
+  if (end < 0) throw new Error(`${id} 的 CALL FC 缺少结束符`);
+
+  // 只替换直接驱动该 L 位的输入。跨越其他指令会把后续报警地址写到第一个输入段。
+  const source = /^([ \t]*AN?[ \t]+)DB\d+\.DBX[ \t]*\d+\.[0-7]([ \t]*;[ \t]*(?:\/\/.*)?)$/i;
+  for (const [name, bit] of Object.entries(DETECTOR_INPUT_BITS)) {
+    const params = code.slice(call + 1, end + 1).filter(line => line.toUpperCase().split(/\s*:=/)[0] === name);
+    const local = params[0]?.match(/:=\s*L\s*(\d+\.\d+)\s*(?:,|\)\s*;)$/i);
+    if (params.length !== 1 || local?.[1] !== bit) {
+      throw new Error(`${id} 的 ${name} 必须唯一且连接 L${bit}，请核对 CALL FC 参数`);
+    }
+    const writes = code.flatMap((line, index) =>
+      line.match(/^=\s*L\s*(\d+\.\d+)\s*;$/i)?.[1] === bit ? [index] : []);
+    if (writes.length !== 1 || writes[0] >= call) {
+      throw new Error(`${id} 的 ${name} 必须在 CALL FC 前唯一写入 L${bit}`);
+    }
+    let row = writes[0] - 1;
+    while (row >= 0 && !code[row]) row--;
+    const input = lines[row]?.match(source);
+    if (!input) throw new Error(`${id} 的 ${name} 缺少直接写入 L${bit} 的 A/AN DBX 输入段`);
+    const address = values[name as keyof typeof DETECTOR_INPUT_BITS] ?? 'DB5.DBX   0.0';
+    lines[row] = input[1] + address + input[2];
+  }
+  return lines.join('\n');
+}
 function replaceInterfaceLines(block: string, name: 'LAU' | 'GE', count: number): string { const lines = block.split('\n'); const indexes = lines.map((line, index) => new RegExp(`^\\s*${name}\\d+\\s*:=`, 'i').test(line) ? index : -1).filter((index) => index >= 0); if (!indexes.length) throw new Error(`网络缺少 ${name} 接口`); const first = indexes[0]; const indent = lines[first].match(/^\s*/)?.[0] || '           '; lines.splice(indexes[0], indexes.length); const insertAt = lines.findIndex((line) => new RegExp(`^\\s*A1_ISO\\s*:=`, 'i').test(line)); if (insertAt < 0) throw new Error('网络缺少区域隔离参数'); const spareDb = name === 'LAU' ? STEP7_BLOCKS.lau.db : STEP7_BLOCKS.geSpareDb; const values = Array.from({ length: count }, (_, index) => `${indent}${name}${index + 1}                      := DB${spareDb}.SPARE,`); lines.splice(insertAt, 0, ...values); return lines.join('\n'); }
 
 function updateDetectorNetwork(block: string, item: DetectorCommunicationItem, io: DetectorIoItem | undefined, options: DetectorProcessOptions): string {
   const kind = item.kind; const preset = kind === 'oxygen' ? options.oxygenPreset : options.normalPreset; const modeMap: Record<string, number> = { '单模拟量': 0, '二段干接': 5, '一二段干接': 6, '一二故障干接': 3 }; let sigMode = modeMap[preset]; if (sigMode === undefined) throw new Error(`不支持的 DET 预设：${preset}`);
   const tape = kind === 'tape' ? options.tape?.get(item.tag) : undefined; if (kind === 'tape') { if (!tape) throw new Error(`${item.id} 缺少 TAPE 对照表数据`); sigMode = options.tapeMode2 ? 2 : 1; }
   let updated = block; if (!/^TITLE\s*=.*$/im.test(updated)) throw new Error(`${item.id} 网络缺少 TITLE`); const titleDescription = kind === 'tape' ? item.tag : io?.description; if (!titleDescription) throw new Error(`${item.id} 缺少 TITLE 注释来源`); updated = updated.replace(/^TITLE\s*=.*$/im, `TITLE =${item.id} //${titleDescription}`);
-  const input: Record<string, string> = { '0.0': 'DB5.DBX   0.0', '0.1': 'DB5.DBX   0.0', '0.2': 'DB5.DBX   0.0', '0.3': 'DB5.DBX   0.0' };
-  if (kind === 'tape') { if (!options.tapeMode2 && tape?.values.AI_IN) updated = replaceParam(updated, 'AI_IN', tape.values.AI_IN); if (options.tapeMode2) { if (tape?.values.ALM0_IN) input['0.1'] = tape.values.ALM0_IN; if (tape?.values.ALM1_IN) input['0.2'] = tape.values.ALM1_IN; if (tape?.values.ALM2_IN) input['0.3'] = tape.values.ALM2_IN; if (tape?.values.FLT_IN) input['0.0'] = tape.values.FLT_IN; } }
-  else { if (io?.piw && sigMode !== 1) updated = replaceParam(updated, 'PIW_IN', io.piw); if (io?.digital.ALM0_IN && [3, 4].includes(sigMode)) input['0.1'] = io.digital.ALM0_IN; if (io?.digital.ALM1_IN && [3, 4, 6].includes(sigMode)) input['0.2'] = io.digital.ALM1_IN; if (io?.digital.ALM2_IN && [3, 4, 5, 6].includes(sigMode)) input['0.3'] = io.digital.ALM2_IN; if (io?.digital.FLT_IN && sigMode === 3) input['0.0'] = io.digital.FLT_IN; }
-  for (const bit of ['0.0', '0.1', '0.2', '0.3']) updated = replaceLocal(updated, bit, input[bit]);
+  let inputs: DetectorIoItem['digital'] = {};
+  if (tape) {
+    if (options.tapeMode2) inputs = tape.values;
+    else if (tape.values.AI_IN) updated = replaceParam(updated, 'AI_IN', tape.values.AI_IN);
+  } else if (io) {
+    // 普通和氧气侦测器只读取所选预设的数字量，未启用的接口恢复默认值。
+    if (sigMode === 3) inputs = io.digital;
+    if (sigMode === 6) inputs = { ALM1_IN: io.digital.ALM1_IN, ALM2_IN: io.digital.ALM2_IN };
+    if (sigMode === 5) inputs = { ALM2_IN: io.digital.ALM2_IN };
+  }
+  updated = writeDetectorInputs(updated, item.id, inputs);
   const iso = options.isolation?.get(item.tag)?.values || {}; for (const name of ['A1_ISO', 'A2_ISO', 'A1_I_ISO', 'A2_I_ISO'] as const) updated = replaceParam(updated, name, iso[name] || DEFAULT_ISO[name]);
   const fc = kind === 'oxygen' && options.slopeOxygen ? 109 : options.internalFc; updated = updated.replace(/(CALL\s+FC\s+)\d+(\s*\()/i, `$1${fc}$2`); updated = replaceParam(updated, 'ALM_MODE', kind === 'oxygen' ? '1' : '0'); updated = replaceParam(updated, 'SIG_MODE', String(sigMode)); if (sigMode === 1) { updated = replaceParam(updated, 'PIW_IN', '0'); } else if (kind !== 'tape') { updated = replaceParam(updated, 'PIW_IN', io?.piw || '0'); } else { updated = replaceParam(updated, 'PIW_IN', '0'); } if (kind !== 'tape' || sigMode !== 1) updated = replaceParam(updated, 'AI_IN', '0.000000e+00'); updated = replaceParam(updated, 'DET', `DB${item.dbNumber}.${item.id}`); updated = replaceParam(updated, 'SPN_LO', `DB${item.dbNumber}.DBD  ${item.base + 28}`); updated = replaceParam(updated, 'SPN_HI', `DB${item.dbNumber}.DBD  ${item.base + 32}`); updated = replaceInterfaceLines(updated, 'LAU', kind === 'oxygen' && options.slopeOxygen ? 5 : options.lauCount); updated = replaceInterfaceLines(updated, 'GE', kind === 'oxygen' && options.slopeOxygen ? 3 : options.geCount); return updated;
 }
@@ -225,14 +263,59 @@ export function processDetectorSource(source: string, communication: Map<string,
       throw new Error(`${id} 的目标 FC${dbNumber} 已被其他块占用`);
     }
   }
-  const existingIds = new Set<string>(); const destination = new Map<number, ParsedNetwork[]>(); let updated = 0; let removed = 0;
-  const original = functions.map((fn) => ({ ...fn, networks: [] as ParsedNetwork[] }));
-  for (let index = 0; index < functions.length; index++) for (const network of functions[index].networks) { if (!network.id || !sourceKinds.has(classify(network.id)!)) { original[index].networks.push(network); continue; } if (existingIds.has(network.id)) throw new Error(`STL 源码网络重复：${network.id}`); existingIds.add(network.id); const item = activeById.get(network.id); if (!item) { removed++; continue; } const updatedNetwork = { id: item.id, dbNumber: item.dbNumber, body: updateDetectorNetwork(network.body, item, io.get(item.id), options) }; const list = destination.get(item.dbNumber) || []; list.push(updatedNetwork); destination.set(item.dbNumber, list); updated++; }
-  const byNumber = new Map(original.map((fn) => [fn.number, fn])); const generatedFunctions: number[] = [];
-  for (const [db, networks] of destination) { const fn = byNumber.get(db); if (fn) fn.networks.push(...networks); else { const clone: ParsedFunction = { number: db, start: -1, end: -1, prefix: template.body.split('\n').slice(0, 0), networks: [], tail: [] }; const templateFn = functions.find((candidate) => candidate.networks.includes(template)); if (!templateFn) throw new Error('无法定位 DET 模板外层 FC'); clone.prefix = templateFn.prefix; clone.tail = templateFn.tail; clone.networks = networks; byNumber.set(db, clone); generatedFunctions.push(db); } if (networks.length > 80) throw new Error(`FC${db} 网络数量 ${networks.length} 超过 80 个容量上限`); }
-  for (const item of active) if (!existingIds.has(item.id)) { const network = { id: item.id, dbNumber: item.dbNumber, body: updateDetectorNetwork(template.body, item, io.get(item.id), options) }; const list = destination.get(item.dbNumber) || []; list.push(network); destination.set(item.dbNumber, list); const fn = byNumber.get(item.dbNumber); if (fn) fn.networks.push(network); else { const templateFn = functions.find((candidate) => candidate.networks.includes(template))!; byNumber.set(item.dbNumber, { number: item.dbNumber, start: -1, end: -1, prefix: templateFn.prefix, networks: [network], tail: templateFn.tail }); generatedFunctions.push(item.dbNumber); } }
-  for (const [db, networks] of destination) if (networks.length > 80) throw new Error(`FC${db} 网络数量 ${networks.length} 超过 80 个容量上限`);
-  const missing = [...byNumber.values()].filter((fn) => fn.start < 0).sort((a, b) => a.number - b.number);
+  const existingIds = new Set<string>();
+  const pending = new Map<number, ParsedNetwork[]>();
+  const generatedFunctions: number[] = [];
+  let updated = 0;
+  let removed = 0;
+  const buildNetwork = (network: ParsedNetwork, item: DetectorCommunicationItem): ParsedNetwork => ({
+    id: item.id, dbNumber: item.dbNumber, body: updateDetectorNetwork(network.body, item, io.get(item.id), options),
+  });
+  const append = (network: ParsedNetwork, item: DetectorCommunicationItem) => {
+    const list = pending.get(item.dbNumber) ?? [];
+    list.push(buildNetwork(network, item));
+    pending.set(item.dbNumber, list);
+  };
+
+  // 就地更新已有设备。先收集非设备网络再追加设备会把 SAVE/BEC 收尾段移到调用前。
+  const original = functions.map(fn => {
+    const networks: ParsedNetwork[] = [];
+    let insertAt = 0;
+    for (const network of fn.networks) {
+      if (!network.id) {
+        networks.push(network);
+        continue;
+      }
+      if (existingIds.has(network.id)) throw new Error(`STL 源码网络重复：${network.id}`);
+      existingIds.add(network.id);
+      const item = activeById.get(network.id);
+      if (!item) removed++;
+      else {
+        if (item.dbNumber === fn.number) networks.push(buildNetwork(network, item));
+        else append(network, item);
+        updated++;
+      }
+      insertAt = networks.length;
+    }
+    return { ...fn, networks, insertAt };
+  });
+  for (const item of active) if (!existingIds.has(item.id)) append(template, item);
+  for (const fn of original) {
+    const extra = pending.get(fn.number) ?? [];
+    fn.networks.splice(fn.insertAt, 0, ...extra);
+    pending.delete(fn.number);
+  }
+  const templateFn = functions.find(fn => fn.networks.includes(template))!;
+  const missing: ParsedFunction[] = [];
+  for (const [number, networks] of pending) {
+    generatedFunctions.push(number);
+    missing.push({ ...templateFn, number, start: -1, end: -1, networks });
+  }
+  missing.sort((a, b) => a.number - b.number);
+  for (const fn of [...original, ...missing]) {
+    const count = fn.networks.filter(network => network.id).length;
+    if (count > 80) throw new Error(`FC${fn.number} 网络数量 ${count} 超过 80 个容量上限`);
+  }
   const output: string[] = [];
   let cursor = 0;
   for (let index = 0; index < functions.length; index++) {
@@ -354,5 +437,5 @@ export const DetectorFCSyncTool: React.FC = () => {
     }
   };
 const clear = () => { [sourceRef, tableRef, ioRef, tapeRef, isoRef].forEach((ref) => { if (ref.current) ref.current.value = ''; }); if (pasteRef.current) pasteRef.current.value = ''; setSourceKind(new Set()); setResult(''); setError(''); setLogs([]); setCopied(false); setLatestLog(null); setLogFileError(''); setIoSelection({ options: [], selectedIndex: 0 }); };
-return <div className="space-y-5"><div className="bg-gray-700/30 rounded-lg p-3 flex gap-2 text-sm text-gray-300"><Info size={18} className="text-orange-400 flex-shrink-0" /><p>普通 DET 与 DET_O2 可混合处理；DET_TAPE 必须单独处理。普通/O2 的 `_A0/_A1/_A2/_SF` 分别写入 ALM0/1/2/FLT 对应的 L 输入，地址来自 IO-List J 列 I 位地址并转换为 DB3；未找到数字报警点时使用 DB5.DBX 0.0 并在日志中警告。TAPE 通讯方式不读取 IO-List，TITLE 注释直接使用通讯表 B 列；外层 FC、结构体 DB 和 SPN 地址均取通讯表 F 列，缺失外层 FC 时从上传源码模板扩展，每个 FC 最多 80 个网络。</p></div><div className="grid grid-cols-1 lg:grid-cols-3 gap-4"><div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileText size={16} className="text-orange-400" />STL 源码</label><div className="inline-flex bg-gray-800 border border-gray-600 rounded p-0.5"><button onClick={() => setMode('file')} className={`px-3 py-1 text-xs rounded ${mode === 'file' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>文件</button><button onClick={() => setMode('paste')} className={`px-3 py-1 text-xs rounded ${mode === 'paste' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>粘贴</button></div><input ref={sourceRef} onChange={() => void inspect()} type="file" accept=".txt,.stl" className={`${mode === 'file' ? 'block' : 'hidden'} w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white`} /><textarea ref={pasteRef} onBlur={() => void inspect()} className={`${mode === 'paste' ? 'block' : 'hidden'} w-full h-40 bg-gray-900 border border-gray-600 rounded p-3 text-xs text-gray-200 font-mono`} /></div><div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileSpreadsheet size={16} className="text-orange-400" />STEP7 通讯点表</label><input ref={tableRef} type="file" accept=".xlsx,.xls" className="block w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white" /><label className="flex items-center gap-2 text-xs text-gray-300">DET_TAPE 对照表<input ref={tapeRef} type="file" accept=".xlsx,.xls" disabled={!sourceKind.has('tape')} /></label><button onClick={() => downloadDetectorTemplate('tape')} className="text-xs text-orange-300">下载 TAPE 模板</button></div><div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileSpreadsheet size={16} className="text-orange-400" />IO-List Excel <span className="text-xs text-gray-500">（普通/O2 必需，TAPE 不使用）</span></label><Step7IOListPicker inputRef={ioRef} selection={ioSelection} onSelectionChange={setIoSelection} disabled={sourceKind.has('tape')} hideLabel /><label className="flex items-center gap-2 text-xs text-gray-300">区域隔离对照表（可选）<input ref={isoRef} type="file" accept=".xlsx,.xls" /></label><button onClick={() => downloadDetectorTemplate('isolation')} className="text-xs text-orange-300">下载隔离模板</button></div></div><div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 text-xs"><label className="space-y-1 text-gray-300">内部 FC<select value={internal} onChange={(event) => setInternal(Number(event.target.value))} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">{INTERNAL_FCS.map((item) => <option key={item.fc} value={item.fc}>{item.name} / FC{item.fc}（LAU {item.lau}，GE {item.ge}）</option>)}</select></label><label className="space-y-1 text-gray-300">DET 预设<select value={normalPreset} onChange={(event) => { setNormalPreset(event.target.value); if (!separateOxygen) setOxygenPreset(event.target.value); }} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">{presets.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label><label className="space-y-1 text-gray-300">氧气 DET 预设<select value={oxygenPreset} disabled={!separateOxygen} onChange={(event) => setOxygenPreset(event.target.value)} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">{presets.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select><span className="flex items-center gap-2"><input type="checkbox" checked={separateOxygen} onChange={(event) => setSeparateOxygen(event.target.checked)} />氧气预设分离</span></label><div className="space-y-2 text-gray-300"><label className="flex items-center gap-2"><input type="checkbox" checked={slopeOxygen} onChange={(event) => setSlopeOxygen(event.target.checked)} />使用带斜率专属 FC（O2/FC109）</label><label className="flex items-center gap-2"><input type="checkbox" disabled={!sourceKind.has('tape')} checked={tapeMode2} onChange={(event) => setTapeMode2(event.target.checked)} />通讯侦测器模式2（TAPE）</label></div></div><div className="flex flex-wrap gap-3"><button onClick={clear} className="flex items-center gap-2 px-3 py-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"><Trash2 size={16} />清除</button><button onClick={() => void process()} className="flex items-center gap-2 px-4 py-2 bg-orange-500 rounded text-sm text-white"><Play size={16} />生成 DET 网络</button>{result && <><button onClick={() => void navigator.clipboard.writeText(result).then(() => setCopied(true))} className="flex items-center gap-2 px-4 py-2 bg-gray-700 border border-gray-600 rounded text-sm text-white">{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? '已复制' : '复制'}</button><button onClick={() => { const url = URL.createObjectURL(new Blob([result], { type: 'text/plain;charset=utf-8' })); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'DET_FC.txt'; anchor.click(); URL.revokeObjectURL(url); }} className="flex items-center gap-2 px-4 py-2 bg-orange-500 rounded text-sm text-white"><Download size={16} />下载 TXT</button></>}</div>{error && <div className="flex gap-2 p-3 bg-red-900/30 border border-red-500/40 rounded text-red-300 text-sm whitespace-pre-wrap"><AlertCircle size={16} />{error}</div>}{logs.length > 0 && <div className="bg-gray-800 border border-gray-700 rounded p-3 text-xs text-gray-300 space-y-1">{logs.map((log, index) => <div key={index} className={log.startsWith('警告：') ? 'text-amber-300' : undefined}>{log}</div>)}</div>} {latestLog && <div className="flex flex-wrap items-center gap-3 rounded border border-gray-700 bg-gray-800 p-3 text-xs"><button onClick={() => void openDetectorLog(latestLog).catch((caught) => setLogFileError(caught instanceof Error ? caught.message : '日志打开失败'))} className="flex items-center gap-2 rounded bg-gray-700 px-3 py-2 text-white"><FileText size={15} />打开详细日志</button><span className="break-all text-gray-400">{latestLog.filePath || latestLog.fileName}</span></div>}{logFileError && <div className="text-xs text-amber-300">详细日志：{logFileError}</div>} {result && <pre className="bg-gray-800 border border-gray-700 rounded p-3 text-xs text-gray-300 font-mono max-h-96 overflow-auto whitespace-pre-wrap">{result.slice(0, 2500)}{result.length > 2500 ? '\n...' : ''}</pre>}</div>;
+return <div className="space-y-5"><div className="bg-gray-700/30 rounded-lg p-3 flex gap-2 text-sm text-gray-300"><Info size={18} className="text-orange-400 flex-shrink-0" /><p>普通 DET 与 DET_O2 可混合处理；DET_TAPE 必须单独处理。普通/O2 按预设读取 IO-List J 列 I 位地址并转换为 DB3。故障 _SF → FLT_IN（L0.0），预报警 _A0 → ALM0_IN（L0.1），一段 _A1 → ALM1_IN（L0.2），二段 _A2 → ALM2_IN（L0.3）。未启用或缺失的报警点使用 DB5.DBX 0.0，预设要求的点位缺失时记录警告。TAPE 通讯方式不读取 IO-List，TITLE 注释直接使用通讯表 B 列；外层 FC、结构体 DB 和 SPN 地址均取通讯表 F 列，缺失外层 FC 时从上传源码模板扩展，每个 FC 最多 80 个网络。</p></div><div className="grid grid-cols-1 lg:grid-cols-3 gap-4"><div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileText size={16} className="text-orange-400" />STL 源码</label><div className="inline-flex bg-gray-800 border border-gray-600 rounded p-0.5"><button onClick={() => setMode('file')} className={`px-3 py-1 text-xs rounded ${mode === 'file' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>文件</button><button onClick={() => setMode('paste')} className={`px-3 py-1 text-xs rounded ${mode === 'paste' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>粘贴</button></div><input ref={sourceRef} onChange={() => void inspect()} type="file" accept=".txt,.stl" className={`${mode === 'file' ? 'block' : 'hidden'} w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white`} /><textarea ref={pasteRef} onBlur={() => void inspect()} className={`${mode === 'paste' ? 'block' : 'hidden'} w-full h-40 bg-gray-900 border border-gray-600 rounded p-3 text-xs text-gray-200 font-mono`} /></div><div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileSpreadsheet size={16} className="text-orange-400" />STEP7 通讯点表</label><input ref={tableRef} type="file" accept=".xlsx,.xls" className="block w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white" /><label className="flex items-center gap-2 text-xs text-gray-300">DET_TAPE 对照表<input ref={tapeRef} type="file" accept=".xlsx,.xls" disabled={!sourceKind.has('tape')} /></label><button onClick={() => downloadDetectorTemplate('tape')} className="text-xs text-orange-300">下载 TAPE 模板</button></div><div className="space-y-2"><label className="flex items-center gap-1.5 text-sm text-gray-300"><FileSpreadsheet size={16} className="text-orange-400" />IO-List Excel <span className="text-xs text-gray-500">（普通/O2 必需，TAPE 不使用）</span></label><Step7IOListPicker inputRef={ioRef} selection={ioSelection} onSelectionChange={setIoSelection} disabled={sourceKind.has('tape')} hideLabel /><label className="flex items-center gap-2 text-xs text-gray-300">区域隔离对照表（可选）<input ref={isoRef} type="file" accept=".xlsx,.xls" /></label><button onClick={() => downloadDetectorTemplate('isolation')} className="text-xs text-orange-300">下载隔离模板</button></div></div><div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 text-xs"><label className="space-y-1 text-gray-300">内部 FC<select value={internal} onChange={(event) => setInternal(Number(event.target.value))} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">{INTERNAL_FCS.map((item) => <option key={item.fc} value={item.fc}>{item.name} / FC{item.fc}（LAU {item.lau}，GE {item.ge}）</option>)}</select></label><label className="space-y-1 text-gray-300">DET 预设<select value={normalPreset} onChange={(event) => { setNormalPreset(event.target.value); if (!separateOxygen) setOxygenPreset(event.target.value); }} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">{presets.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label><label className="space-y-1 text-gray-300">氧气 DET 预设<select value={oxygenPreset} disabled={!separateOxygen} onChange={(event) => setOxygenPreset(event.target.value)} className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-white">{presets.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select><span className="flex items-center gap-2"><input type="checkbox" checked={separateOxygen} onChange={(event) => setSeparateOxygen(event.target.checked)} />氧气预设分离</span></label><div className="space-y-2 text-gray-300"><label className="flex items-center gap-2"><input type="checkbox" checked={slopeOxygen} onChange={(event) => setSlopeOxygen(event.target.checked)} />使用带斜率专属 FC（O2/FC109）</label><label className="flex items-center gap-2"><input type="checkbox" disabled={!sourceKind.has('tape')} checked={tapeMode2} onChange={(event) => setTapeMode2(event.target.checked)} />通讯侦测器模式2（TAPE）</label></div></div><div className="flex flex-wrap gap-3"><button onClick={clear} className="flex items-center gap-2 px-3 py-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"><Trash2 size={16} />清除</button><button onClick={() => void process()} className="flex items-center gap-2 px-4 py-2 bg-orange-500 rounded text-sm text-white"><Play size={16} />生成 DET 网络</button>{result && <><button onClick={() => void navigator.clipboard.writeText(result).then(() => setCopied(true))} className="flex items-center gap-2 px-4 py-2 bg-gray-700 border border-gray-600 rounded text-sm text-white">{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? '已复制' : '复制'}</button><button onClick={() => { const url = URL.createObjectURL(new Blob([result], { type: 'text/plain;charset=utf-8' })); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'DET_FC.txt'; anchor.click(); URL.revokeObjectURL(url); }} className="flex items-center gap-2 px-4 py-2 bg-orange-500 rounded text-sm text-white"><Download size={16} />下载 TXT</button></>}</div>{error && <div className="flex gap-2 p-3 bg-red-900/30 border border-red-500/40 rounded text-red-300 text-sm whitespace-pre-wrap"><AlertCircle size={16} />{error}</div>}{logs.length > 0 && <div className="bg-gray-800 border border-gray-700 rounded p-3 text-xs text-gray-300 space-y-1">{logs.map((log, index) => <div key={index} className={log.startsWith('警告：') ? 'text-amber-300' : undefined}>{log}</div>)}</div>} {latestLog && <div className="flex flex-wrap items-center gap-3 rounded border border-gray-700 bg-gray-800 p-3 text-xs"><button onClick={() => void openDetectorLog(latestLog).catch((caught) => setLogFileError(caught instanceof Error ? caught.message : '日志打开失败'))} className="flex items-center gap-2 rounded bg-gray-700 px-3 py-2 text-white"><FileText size={15} />打开详细日志</button><span className="break-all text-gray-400">{latestLog.filePath || latestLog.fileName}</span></div>}{logFileError && <div className="text-xs text-amber-300">详细日志：{logFileError}</div>} {result && <pre className="bg-gray-800 border border-gray-700 rounded p-3 text-xs text-gray-300 font-mono max-h-96 overflow-auto whitespace-pre-wrap">{result.slice(0, 2500)}{result.length > 2500 ? '\n...' : ''}</pre>}</div>;
 };
