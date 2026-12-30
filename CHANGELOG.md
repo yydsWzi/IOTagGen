@@ -4,6 +4,8 @@
 
 ## v1.17.0（2026-12-30）
 
+Windows x64 便携版和安装版可从 [Gitee 国内下载](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.17.0) 或 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.17.0) 获取。
+
 - GE 处理块优先按 IO-List 的 Equipment 判定隔离类型，空白时支持 VMB02A-05、GC01A 等混合编号。非预设类型、冲突或无法识别的点位由用户手动指定，支持筛选并跨页批量填写待选项。兼容 ISO1、ISO2 直接传入 DBX 地址的模板。
 
 ## v1.16.1（2026-12-29）
@@ -52,7 +54,7 @@ Windows x64 安装版与便携版见 [GitHub Release](https://github.com/yydsWzi
 
 ## v1.13.0（2026-12-22）
 
-提供 Windows x64 安装版和便携版。 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.13.0) · [Gitee 发行版](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.13.0)
+Windows x64 [便携版](https://github.com/yydsWzi/IOTagGen/releases/download/v1.13.0/IOTagGen-1.13.0-Portable.exe)和[安装版](https://github.com/yydsWzi/IOTagGen/releases/download/v1.13.0/IOTagGen-1.13.0-Setup.exe)由 GitHub 提供。[Gitee 发行页](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.13.0)保留源码和下载链接。
 
 - 电力拉线表支持 DCP 单电流负载表，读取完整盘柜名称并保留源空开编号。
 - 导入时确认一个全局线型列，要求各盘柜工作表的表头和列顺序一致。备注只在手动指定时用作线型来源。

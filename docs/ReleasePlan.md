@@ -117,3 +117,5 @@ v1.15.0 的正式产物位于 `dist/release-v1.15.0/publish/`。`IOTagGen-1.15.0
 v1.16.0（2026-12-29）的正式产物位于 `dist/release-v1.16.0/publish/`。`IOTagGen-1.16.0-Portable.exe` 可直接运行，`IOTagGen-1.16.0-Setup.exe` 用于安装。固定入口 `dist/electron/PLC IO工具.exe` 已更新为同一便携版，版本和 SHA-256 均已核对，原桌面快捷方式继续使用。
 
 v1.16.1（2026-12-29）的正式产物位于 `dist/release-v1.16.1/publish/`。`IOTagGen-1.16.1-Portable.exe` 可直接运行，`IOTagGen-1.16.1-Setup.exe` 用于安装。GitHub 和 Gitee 两个平台的四个公开下载均已核对 SHA-256。固定便携版已更新，原桌面快捷方式保留。Gitee 配额不足时已将 v1.12.0 的两个下载入口改为经过验证的 GitHub 直链，并移除该版全部 Gitee 上传附件。
+
+v1.17.0（2026-12-30）的正式产物位于 `dist/release-v1.17.0/publish/`。`IOTagGen-1.17.0-Portable.exe` 可直接运行，`IOTagGen-1.17.0-Setup.exe` 用于安装。GitHub 和 Gitee 的四个公开下载均已核对 SHA-256。固定便携版已更新，原桌面快捷方式保留。Gitee 配额不足时已为 v1.13.0 补齐并验证两个 GitHub 下载链接，移除该版全部 Gitee 上传附件，保留发行页和源码。
