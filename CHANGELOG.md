@@ -2,6 +2,10 @@
 
 ## 未发布
 
+## v1.17.0（2026-12-30）
+
+- GE 处理块优先按 IO-List 的 Equipment 判定隔离类型，空白时支持 VMB02A-05、GC01A 等混合编号。非预设类型、冲突或无法识别的点位由用户手动指定，支持筛选并跨页批量填写待选项。兼容 ISO1、ISO2 直接传入 DBX 地址的模板。
+
 ## v1.16.1（2026-12-29）
 
 Windows x64 便携版和安装版可从 [Gitee 国内下载](https://gitee.com/Dreamslu/IOTagGen/releases/tag/v1.16.1) 或 [GitHub Release](https://github.com/yydsWzi/IOTagGen/releases/tag/v1.16.1) 获取。

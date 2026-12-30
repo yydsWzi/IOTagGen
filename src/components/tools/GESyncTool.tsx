@@ -1,4 +1,6 @@
 import React, { useRef, useState } from 'react';
+import { PRESET_DEVICE_TYPES } from '../../types';
+import { BusyInteractionGuard, waitForBusyGuardPaint } from '../BusyInteractionGuard';
 import { STEP7_BLOCKS, renumberStep7Call, mappedStep7DbNumber, inStep7Range } from './Step7BlockNumbers';
 import * as XLSX from 'xlsx-js-style';
 import {
@@ -23,7 +25,7 @@ import {
   hasExcelCellStrikethrough,
   restoreImportedStrikethrough,
 } from '../../export/tools/ExcelCellUtils';
-import { isGECommunicationSheetName } from './Step7DeviceSheetUtils';
+import { GE_COMMUNICATION_SHEET_KEYWORDS, isGECommunicationSheetName } from './Step7DeviceSheetUtils';
 import { Step7IOListPicker, type Step7IOListSelection, getStep7IOAllowedSheets, getStep7IOPLCOptions } from './Step7IOListContext';
 
 export type GEIsolationKind = 'gas' | 'valve' | 'fan' | 'access' | 'broadcast';
@@ -35,19 +37,22 @@ export interface GECommunicationItem {
   dbNumber: number;
   category: GECategory;
   functionNumber: number;
-  isolation?: GEIsolationKind;
   cancelled: boolean;
   sheetName: string;
 }
 
 export interface GECommunicationResult {
   items: Map<string, GECommunicationItem>;
-  unknownItems: GECommunicationItem[];
   matchedSheets: string[];
 }
 
 interface GEIoItem {
   id: string;
+  tag: string;
+  equipment: string;
+  location: string;
+  isolation?: GEIsolationKind;
+  reason?: string;
   qAddress: string;
   description: string;
 }
@@ -82,8 +87,8 @@ interface ProcessResult {
 }
 
 const ISOLATION_OPTIONS: Array<{ value: GEIsolationKind; label: string; address: string }> = [
-  { value: 'valve', label: 'VDB/VMB/VDP/VMP', address: 'DB5.DBX 4.4' },
-  { value: 'gas', label: 'GC/GR/BSGS/BSGR', address: 'DB5.DBX 4.2' },
+  { value: 'valve', label: '阀箱', address: 'DB5.DBX 4.4' },
+  { value: 'gas', label: '气柜', address: 'DB5.DBX 4.2' },
   { value: 'fan', label: '风机', address: 'DB5.DBX 3.2' },
   { value: 'access', label: '门禁', address: 'DB5.DBX 3.0' },
   { value: 'broadcast', label: '广播', address: 'DB5.DBX 3.4' },
@@ -125,19 +130,45 @@ function getFunctionNumber(id: string, category: GECategory): number {
   return STEP7_BLOCKS.ge.broadcast;
 }
 
-function inferIsolation(tag: string): GEIsolationKind | undefined {
-  const parts = tag.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
-  if (parts.some((part) => /^(?:VDB|VMB|VDP|VMP)\d*$/.test(part))) return 'valve';
-  if (parts.some((part) => /^(?:GC|GR|BSGS|BSGR)\d*$/.test(part))) return 'gas';
-  return undefined;
+const presetIsolation = new Map<string, GEIsolationKind>();
+const isolationByPresetId: Record<string, GEIsolationKind> = {
+  vdb: 'valve', vmb: 'valve', vdp: 'valve', vmp: 'valve', 'gas-cabinet': 'gas',
+  eef: 'fan', acs: 'access', pa: 'broadcast',
+};
+for (const device of PRESET_DEVICE_TYPES) {
+  const kind = isolationByPresetId[device.id];
+  if (!kind || device.isCustom) continue;
+  for (const name of [device.name, ...device.aliases]) presetIsolation.set(normalizeTagName(name), kind);
+}
+
+const geTagPart = new RegExp('^(' + GE_COMMUNICATION_SHEET_KEYWORDS.join('|') + ')(?:\\d[A-Z0-9]*)?$');
+
+function inferIsolation(item: GECommunicationItem, equipment: string): Pick<GEIoItem, 'isolation' | 'reason'> {
+  const fromEquipment = presetIsolation.get(normalizeTagName(equipment));
+  // 明确填写的非预设类型不能因名称中恰好有 VMB、GC 等字样而自动写入地址。
+  if (equipment && !fromEquipment) return { reason: '非预设隔离类型，请手动指定' };
+  const kinds = new Set<GEIsolationKind>();
+  if (fromEquipment) kinds.add(fromEquipment);
+  if (item.category !== 'ge') kinds.add(item.category);
+  else {
+    for (const part of item.tag.normalize('NFKC').toUpperCase().split(/[^A-Z0-9]+/)) {
+      // 编号以数字开头，可混合字母，避免将 GROUP01 等普通单词误认成 GR。
+      const match = geTagPart.exec(part);
+      const kind = match && presetIsolation.get(match[1]);
+      if (kind) kinds.add(kind);
+    }
+  }
+  if (!kinds.size) return { reason: 'Q 列为空，标签无法识别' };
+  if (kinds.size > 1) {
+    return { reason: '隔离类型冲突：' + ISOLATION_OPTIONS.filter(o => kinds.has(o.value)).map(o => o.label).join('、') };
+  }
+  return { isolation: [...kinds][0] };
 }
 
 function getIsolationAddress(kind: GEIsolationKind): string {
-  if (kind === 'valve') return 'DB5.DBX    4.4';
-  if (kind === 'gas') return 'DB5.DBX    4.2';
-  if (kind === 'fan') return 'DB5.DBX    3.2';
-  if (kind === 'access') return 'DB5.DBX    3.0';
-  return 'DB5.DBX    3.4';
+  const option = ISOLATION_OPTIONS.find(entry => entry.value === kind);
+  if (!option) throw new Error('隔离类型无效');
+  return option.address.replace(' ', '    ');
 }
 
 function getPrefix(id: string): string {
@@ -212,16 +243,12 @@ export function readGECommunicationWorkbook(
           throw new Error(`${sheetName}!D${row + 1}（${id}）填写了 DB${dbNumber}，按每 300 个结构体分组应使用 DB${functionNumber}`);
         }
       }
-      let isolation: GEIsolationKind | undefined;
-      if (category === 'ge') isolation = inferIsolation(tag);
-      else isolation = category;
       items.set(id, {
         id,
         tag,
         dbNumber,
         category,
         functionNumber,
-        isolation,
         cancelled,
         sheetName,
       });
@@ -238,7 +265,6 @@ export function readGECommunicationWorkbook(
   }
   return {
     items,
-    unknownItems: [...items.values()].filter((item) => !item.cancelled && !item.isolation),
     matchedSheets,
   };
 }
@@ -274,6 +300,7 @@ export function readGEIoWorkbook(
     sheetName: string;
     rowNumber: number;
     tagName: string;
+    equipment: string;
     equipmentId: string;
     qAddress: string;
     description: string;
@@ -300,6 +327,7 @@ export function readGEIoWorkbook(
         sheetName,
         rowNumber: row + 1,
         tagName,
+        equipment: getExcelCellString(cell(IO_DETAIL_COLUMNS.equipment.index)),
         equipmentId,
         qAddress: getExcelCellString(cell(IO_DETAIL_COLUMNS.ioAddress.index)),
         description: getExcelCellString(cell(IO_DETAIL_COLUMNS.description.index)).replace(/\r?\n/g, ' '),
@@ -343,6 +371,10 @@ export function readGEIoWorkbook(
     }
     result.set(item.id, {
       id: item.id,
+      tag: item.tag,
+      equipment: row.equipment,
+      location: `${row.sheetName}!${XLSX.utils.encode_cell({ r: row.rowNumber - 1, c: IO_DETAIL_COLUMNS.equipment.index })}`,
+      ...inferIsolation(item, row.equipment),
       qAddress: formatQAddress(row.qAddress),
       description: row.description,
     });
@@ -426,6 +458,16 @@ export function getGESourceCategories(source: string): Set<GECategory> {
 }
 
 function replaceLocalInput(block: string, id: string, localBit: '0.0' | '0.1', address: string): string {
+  // STEP7 也可直接在 CALL 中填写绝对地址，此时不应搜索或改写其他局部位。
+  const name = localBit === '0.0' ? 'ISO1' : 'ISO2';
+  const param = new RegExp('^([ \\t]*' + name + '[ \\t]*:=[ \\t]*)([^,\\r\\n]+)(?=[ \\t]*,)', 'gim');
+  const matches = [...block.matchAll(param)];
+  if (matches.length > 1) throw new Error(id + ' 网络重复指定 ' + name);
+  if (matches.length) {
+    const value = matches[0][2].trim();
+    if (/^DB\d+\.DBX\s*\d+\.[0-7]$/i.test(value)) return block.replace(param, '$1' + address);
+    if (value.toUpperCase().replace(/\s+/g, '') !== 'L' + localBit) throw new Error(id + ' 的 ' + name + ' 接口无法确认');
+  }
   const escapedLocalBit = localBit.replace('.', '\\.');
   const pattern = new RegExp(`(^\\s*A\\s+)DB\\d+\\.DBX\\s+\\d+\\.\\d+[^;\\r\\n]*;[^\\r\\n]*(\\r?\\n\\s*=\\s*L\\s+${escapedLocalBit}\\s*;)`, 'im');
   if (!pattern.test(block)) throw new Error(`${id} 网络缺少写入 L ${localBit} 的绝对地址输入`);
@@ -436,8 +478,10 @@ function updateNetwork(
   source: string,
   item: GECommunicationItem,
   ioItem: GEIoItem,
+  selections: Readonly<IsolationSelections>,
 ): string {
-  if (!item.isolation) throw new Error(`${item.id} 尚未选择设备隔离类型`);
+  const isolation = ioItem.isolation ?? selections[item.id];
+  if (!isolation) throw new Error(item.id + ' 尚未选择设备隔离类型');
   const calls = [...source.matchAll(/CALL\s+FC\s+(\d+)\s*\(/gi)];
   const acceptedCalls: readonly number[] = [STEP7_BLOCKS.ge.inner, STEP7_BLOCKS.ge.legacyInner];
   if (calls.length !== 1 || !acceptedCalls.includes(Number(calls[0]?.[1]))) {
@@ -447,7 +491,7 @@ function updateNetwork(
   if (!/^TITLE\s*=.*$/im.test(updated)) throw new Error(`${item.id} 网络缺少 TITLE`);
   updated = updated.replace(/^TITLE\s*=.*$/im, `TITLE =${item.id}${ioItem.description ? `  //${ioItem.description}` : ''}`);
   updated = replaceLocalInput(updated, item.id, '0.0', 'DB5.DBX    3.6');
-  updated = replaceLocalInput(updated, item.id, '0.1', getIsolationAddress(item.isolation));
+  updated = replaceLocalInput(updated, item.id, '0.1', getIsolationAddress(isolation));
 
   const qPattern = /(^\s*Q\s*:=\s*)DB\d+\.DBX\s+\d+\.\d+(\s*,\s*$)/im;
   if (!qPattern.test(updated)) throw new Error(`${item.id} 网络 Q 参数不是 DBx.DBX 字节.位绝对地址`);
@@ -469,6 +513,7 @@ export function processGESource(
   source: string,
   communication: Map<string, GECommunicationItem>,
   ioItems: Map<string, GEIoItem>,
+  selections: Readonly<IsolationSelections> = {},
 ): ProcessResult {
   const newline = source.includes('\r\n') ? '\r\n' : '\n';
   const lines = source.split(/\r?\n/);
@@ -527,14 +572,14 @@ export function processGESource(
       if (!item || item.cancelled || item.functionNumber !== block.number) continue;
       const ioItem = ioItems.get(item.id);
       if (!ioItem) throw new Error(`${item.id} 未找到 IO-List 数据`);
-      renderedNetworks.push(updateNetwork(network.body, item, ioItem));
+      renderedNetworks.push(updateNetwork(network.body, item, ioItem, selections));
       handledIds.add(item.id);
     }
     for (const item of desired) {
       if (handledIds.has(item.id)) continue;
       const ioItem = ioItems.get(item.id);
       if (!ioItem) throw new Error(`${item.id} 未找到 IO-List 数据`);
-      renderedNetworks.push(updateNetwork(originalTemplates.get(item.id) || templateNetwork.body, item, ioItem));
+      renderedNetworks.push(updateNetwork(originalTemplates.get(item.id) || templateNetwork.body, item, ioItem, selections));
     }
     const moved = block.networks.some((network) => {
       const item = scopedCommunication.get(network.id);
@@ -552,7 +597,7 @@ export function processGESource(
     const networks = (desiredByFunction.get(number) || []).map((item) => {
       const ioItem = ioItems.get(item.id);
       if (!ioItem) throw new Error(`${item.id} 未找到 IO-List 数据`);
-      return updateNetwork(originalTemplates.get(item.id) || templateNetwork.body, item, ioItem);
+      return updateNetwork(originalTemplates.get(item.id) || templateNetwork.body, item, ioItem, selections);
     });
     return renderFunction(templateFunction, number, networks, newline);
   });
@@ -602,19 +647,104 @@ export function processGESource(
   };
 }
 
+type IsolationSelections = Partial<Record<string, GEIsolationKind>>;
+
+function IsolationReview({ items, selections, onChange }: {
+  items: GEIoItem[];
+  selections: IsolationSelections;
+  onChange: (next: IsolationSelections) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [batch, setBatch] = useState<GEIsolationKind | ''>('');
+  const [page, setPage] = useState(0);
+  const pageSize = 50;
+  const keyword = query.trim().toUpperCase();
+  const filtered = items.filter(item =>
+    [item.id, item.tag, item.equipment, item.location, item.reason].some(value => value?.toUpperCase().includes(keyword)),
+  );
+  const pending = filtered.filter(item => !selections[item.id]);
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const options = ISOLATION_OPTIONS.map(option =>
+    <option key={option.value} value={option.value}>{option.label}（{option.address}）</option>,
+  );
+  const selectClass = 'rounded border border-gray-600 bg-gray-800 px-2 py-1.5 text-xs text-white focus:border-orange-500';
+  const applyBatch = () => {
+    if (!batch) return;
+    const next = { ...selections };
+    for (const item of pending) next[item.id] = batch;
+    onChange(next);
+    setBatch('');
+  };
+
+  return (
+    <section className="bg-amber-900/20 border border-amber-500/40 rounded-lg p-4 space-y-3">
+      <h4 className="text-sm font-medium text-amber-300">
+        手动指定隔离类型 · 共 {items.length} 项，待选 {items.filter(item => !selections[item.id]).length} 项
+      </h4>
+      <p className="text-xs text-gray-300">可逐条选择，或筛选后跨页填写所有待选项。已选项保留，可单独修改。选完后再次点击“生成 GE 网络”。</p>
+      <div className="flex flex-wrap gap-2 items-center text-xs text-gray-300">
+        <input aria-label="筛选隔离点位" placeholder="按编号、标签、设备类型或原因筛选" value={query}
+          onChange={event => { setQuery(event.target.value); setPage(0); }}
+          className={selectClass + ' min-w-60 flex-1'} />
+        <span>匹配 {filtered.length} 项</span>
+        <select aria-label="批量隔离类型" className={selectClass} value={batch}
+          onChange={event => setBatch(event.target.value as GEIsolationKind | '')}>
+          <option value="">选择批量隔离类型</option>{options}
+        </select>
+        <button type="button" disabled={!batch || !pending.length} onClick={applyBatch}
+          className="rounded bg-orange-500 text-white px-3 py-1.5 disabled:opacity-40">应用到筛选内 {pending.length} 个待选项</button>
+      </div>
+      <div key={page + ':' + query} className="space-y-2 max-h-80 overflow-auto">
+        {!filtered.length && <p className="text-gray-400 text-xs">无匹配项，请修改筛选条件。</p>}
+        {filtered.slice(page * pageSize, (page + 1) * pageSize).map(item => (
+          <div key={item.id} className="grid grid-cols-1 md:grid-cols-[80px_minmax(0,1fr)_210px] gap-2 items-center bg-gray-900/50 border border-gray-700 rounded p-2 text-xs">
+            <span className="font-mono text-orange-300">{item.id}</span>
+            <div className="break-all text-gray-200">{item.tag}
+              <div className="text-gray-400 mt-1">{item.location} · Equipment：{item.equipment || '空'} · <span className="text-amber-300">{item.reason}</span></div>
+            </div>
+            <select aria-label={item.id + ' 隔离类型'} value={selections[item.id] || ''} className={selectClass}
+              onChange={event => onChange({ ...selections, [item.id]: (event.target.value || undefined) as GEIsolationKind | undefined })}>
+              <option value="">请选择隔离类型</option>{options}
+            </select>
+          </div>
+        ))}
+      </div>
+      {pages > 1 && <div className="flex items-center justify-end gap-3 text-gray-300 text-xs">
+        <button type="button" disabled={!page} className="disabled:opacity-40" onClick={() => setPage(page - 1)}>上一页</button>
+        第 {page + 1} / {pages} 页
+        <button type="button" disabled={page + 1 >= pages} className="disabled:opacity-40" onClick={() => setPage(page + 1)}>下一页</button>
+      </div>}
+    </section>
+  );
+}
+
 export const GESyncTool: React.FC = () => {
   const sourceRef = useRef<HTMLInputElement>(null);
   const tableRef = useRef<HTMLInputElement>(null);
   const ioRef = useRef<HTMLInputElement>(null);
   const pasteRef = useRef<HTMLTextAreaElement>(null);
   const [mode, setMode] = useState<'file' | 'paste'>('file');
-  const [unknownItems, setUnknownItems] = useState<GECommunicationItem[]>([]);
-  const [unknownSelections, setUnknownSelections] = useState<Record<string, GEIsolationKind>>({});
+  const [busy, setBusy] = useState(false);
+  const [unknownItems, setUnknownItems] = useState<GEIoItem[]>([]);
+  const [unknownSelections, setUnknownSelections] = useState<IsolationSelections>({});
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
   const [logs, setLogs] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
   const [ioSelection, setIoSelection] = useState<Step7IOListSelection>({ options: [], selectedIndex: 0 });
+
+  const invalidateResult = () => {
+    setResult('');
+    setError('');
+    setLogs([]);
+    setCopied(false);
+  };
+
+  const resetInputs = () => {
+    invalidateResult();
+    setUnknownItems([]);
+    setUnknownSelections({});
+  };
 
   const readSource = async () => {
     if (mode === 'paste') {
@@ -628,10 +758,11 @@ export const GESyncTool: React.FC = () => {
   };
 
   const process = async () => {
-    setError('');
-    setLogs([]);
-    setCopied(false);
+    if (busy || ioSelection.loading) return;
+    setBusy(true);
+    invalidateResult();
     try {
+      await waitForBusyGuardPaint();
       const tableFile = tableRef.current?.files?.[0];
       const ioFile = ioRef.current?.files?.[0];
       if (!tableFile || !ioFile) throw new Error('请选择 STEP7 通讯点表和 IO-List Excel');
@@ -640,40 +771,35 @@ export const GESyncTool: React.FC = () => {
       const communicationWorkbook = XLSX.read(await tableFile.arrayBuffer(), { type: 'array', cellStyles: true, bookFiles: true });
       restoreImportedStrikethrough(communicationWorkbook);
       const communicationResult = readGECommunicationWorkbook(communicationWorkbook, sourceCategories);
-      setUnknownItems(communicationResult.unknownItems);
-      const missingSelections = communicationResult.unknownItems.filter((item) => !unknownSelections[item.id]);
-      if (missingSelections.length) {
-        setLogs([
-          `已匹配通讯表 Sheet：${communicationResult.matchedSheets.join('、')}`,
-          `发现 ${missingSelections.length} 个无法自动判断的设备，请逐条选择隔离类型后再次生成`,
-        ]);
-        throw new Error('请先完成下方未知设备隔离类型选择；如有特殊项目规则，生成后仍需手动核对和调整。');
-      }
-
-      const communication = new Map(
-        [...communicationResult.items.entries()].map(([id, item]) => [id, {
-          ...item,
-          isolation: item.isolation || unknownSelections[id],
-        }]),
-      );
+      const communication = communicationResult.items;
       const ioWorkbook = XLSX.read(await ioFile.arrayBuffer(), { type: 'array', cellStyles: true, bookFiles: true });
       restoreImportedStrikethrough(ioWorkbook);
       const effectiveSelection = ioSelection.options.length ? ioSelection : { options: getStep7IOPLCOptions(ioWorkbook), selectedIndex: 0 };
       if (effectiveSelection.error) throw new Error(effectiveSelection.error);
       const ioItems = readGEIoWorkbook(ioWorkbook, communication, getStep7IOAllowedSheets(ioWorkbook, effectiveSelection));
-      const processed = processGESource(source, communication, ioItems);
+      const manual = [...ioItems.values()].filter(item => !item.isolation);
+      setUnknownItems(manual);
+      const missing = manual.filter(item => !unknownSelections[item.id]);
+      if (missing.length) {
+        setLogs([`已匹配通讯表 Sheet：${communicationResult.matchedSheets.join('、')}`, `隔离类型已自动识别 ${ioItems.size - manual.length} 项，需手动指定 ${manual.length} 项`]);
+        throw new Error(`还有 ${missing.length} 个点位未选择隔离类型，请完成选择后再次生成。`);
+      }
+      const processed = processGESource(source, communication, ioItems, unknownSelections);
       const activeCount = [...communication.values()].filter((item) => !item.cancelled).length;
       setResult(processed.text);
       setLogs([
         `已匹配通讯表 Sheet：${communicationResult.matchedSheets.join('、')}`,
         `读取结构体 ${communication.size} 个（有效 ${activeCount}，删除/取消 ${communication.size - activeCount}）`,
         `IO-List 匹配 ${ioItems.size} 个 Q 点（O 列优先，必要时唯一 R 列回退）`,
+        `隔离类型自动识别 ${ioItems.size - manual.length} 项，手动指定 ${manual.length} 项。特殊项目请复核隔离地址。`,
         `更新网络 ${processed.updated} 个，扩展 ${processed.added} 个，删除 ${processed.removed} 个`,
         processed.generatedFunctions.length ? `新增外层 FC：${processed.generatedFunctions.map((number) => `FC${number}`).join('、')}` : '未新增外层 FC',
       ]);
     } catch (caught) {
       setResult('');
       setError(caught instanceof Error ? caught.message : 'GE 处理失败');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -682,12 +808,7 @@ export const GESyncTool: React.FC = () => {
       if (ref.current) ref.current.value = '';
     });
     if (pasteRef.current) pasteRef.current.value = '';
-    setUnknownItems([]);
-    setUnknownSelections({});
-    setResult('');
-    setError('');
-    setLogs([]);
-    setCopied(false);
+    resetInputs();
     setIoSelection({ options: [], selectedIndex: 0 });
   };
 
@@ -707,6 +828,7 @@ export const GESyncTool: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <BusyInteractionGuard active={busy} />
       <div className="bg-gray-700/30 rounded-lg p-3 flex gap-2 text-sm text-gray-300">
         <Info size={18} className="text-orange-400 flex-shrink-0" />
         <p>只处理 STL/TXT 中已有的设备类别。GE 每 300 个结构体分配一个外层 FC，从 FC221 起至 FC250。风机、门禁、广播分别使用 FC211、FC212、FC213，设备网络内部调用 FC210。FC220 为 GE 总控。</p>
@@ -716,51 +838,31 @@ export const GESyncTool: React.FC = () => {
         <div className="space-y-2">
           <label className="flex items-center gap-1.5 text-sm text-gray-300"><FileText size={16} className="text-orange-400" />STL 源码</label>
           <div className="inline-flex bg-gray-800 border border-gray-600 rounded p-0.5">
-            <button onClick={() => setMode('file')} className={`px-3 py-1 text-xs rounded ${mode === 'file' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>文件</button>
-            <button onClick={() => setMode('paste')} className={`px-3 py-1 text-xs rounded ${mode === 'paste' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>粘贴</button>
+            <button onClick={() => { if (mode !== 'file') resetInputs(); setMode('file'); }} className={`px-3 py-1 text-xs rounded ${mode === 'file' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>文件</button>
+            <button onClick={() => { if (mode !== 'paste') resetInputs(); setMode('paste'); }} className={`px-3 py-1 text-xs rounded ${mode === 'paste' ? 'bg-orange-500 text-white' : 'text-gray-400'}`}>粘贴</button>
           </div>
-          <input ref={sourceRef} type="file" accept=".txt,.stl" className={`${mode === 'file' ? 'block' : 'hidden'} w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white`} />
-          <textarea ref={pasteRef} className={`${mode === 'paste' ? 'block' : 'hidden'} w-full h-56 bg-gray-900 border border-gray-600 rounded p-3 text-xs text-gray-200 font-mono`} />
+          <input ref={sourceRef} onChange={resetInputs} type="file" accept=".txt,.stl" className={`${mode === 'file' ? 'block' : 'hidden'} w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white`} />
+          <textarea ref={pasteRef} onChange={resetInputs} className={`${mode === 'paste' ? 'block' : 'hidden'} w-full h-56 bg-gray-900 border border-gray-600 rounded p-3 text-xs text-gray-200 font-mono`} />
         </div>
         <div className="space-y-2">
           <label className="flex items-center gap-1.5 text-sm text-gray-300"><FileSpreadsheet size={16} className="text-orange-400" />STEP7 通讯点表</label>
-          <input ref={tableRef} type="file" accept=".xlsx,.xls" className="block w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white" />
+          <input ref={tableRef} onChange={resetInputs} type="file" accept=".xlsx,.xls" className="block w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-3 file:rounded file:border-0 file:bg-orange-500 file:text-white" />
           <p className="text-xs text-gray-500">B=IO-LIST-Tagname，C=PLC-Tagname，D=结构体 DB；空值或删除线网络会移除。</p>
         </div>
         <div className="space-y-2">
-          <Step7IOListPicker inputRef={ioRef} selection={ioSelection} onSelectionChange={setIoSelection} />
-          <p className="text-xs text-gray-500">通讯表 B 列优先匹配 IO-List O 列；O 列无匹配时回退到唯一 R 列设备名称，读取 J 列 Q 地址与 P 列 Description。</p>
+          <Step7IOListPicker inputRef={ioRef} selection={ioSelection} onSelectionChange={value => { resetInputs(); setIoSelection(value); }} />
+          <p className="text-xs text-gray-500">通讯表 B 列优先匹配 IO-List O 列；O 列无匹配时回退到唯一 R 列设备名称，隔离类型优先看 Q 列 Equipment，空白时 GE 按标签识别。非预设、冲突或无法识别时需手动指定。</p>
         </div>
       </div>
 
       {unknownItems.length > 0 && (
-        <div className="bg-amber-900/20 border border-amber-500/40 rounded-lg p-4 space-y-3">
-          <div>
-            <h4 className="text-sm font-medium text-amber-300">未知设备隔离类型</h4>
-            <p className="text-xs text-amber-200/70 mt-1">请逐条选择。工具只据此写入固定隔离地址；如有特殊情况，生成后请自行手动修改。</p>
-          </div>
-          <div className="space-y-2 max-h-72 overflow-auto">
-            {unknownItems.map((item) => (
-              <div key={item.id} className="grid grid-cols-1 md:grid-cols-[90px_minmax(0,1fr)_220px] gap-2 items-center bg-gray-900/50 border border-gray-700 rounded p-2">
-                <span className="text-xs font-mono text-orange-300">{item.id}</span>
-                <span className="text-xs text-gray-300 break-all">{item.tag}</span>
-                <select
-                  value={unknownSelections[item.id] || ''}
-                  onChange={(event) => setUnknownSelections((current) => ({ ...current, [item.id]: event.target.value as GEIsolationKind }))}
-                  className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-xs text-white focus:border-orange-500 focus:outline-none"
-                >
-                  <option value="">请选择隔离类型</option>
-                  {ISOLATION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}（{option.address}）</option>)}
-                </select>
-              </div>
-            ))}
-          </div>
-        </div>
+        <IsolationReview items={unknownItems} selections={unknownSelections}
+          onChange={next => { invalidateResult(); setUnknownSelections(next); }} />
       )}
 
       <div className="flex flex-wrap gap-3">
         <button onClick={clear} className="flex items-center gap-2 px-3 py-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"><Trash2 size={16} />清除</button>
-        <button onClick={() => void process()} className="flex items-center gap-2 px-4 py-2 bg-orange-500 rounded text-sm text-white"><Play size={16} />生成 GE 网络</button>
+        <button disabled={busy || ioSelection.loading} onClick={() => void process()} className="flex items-center gap-2 px-4 py-2 bg-orange-500 rounded text-sm text-white"><Play size={16} />生成 GE 网络</button>
         {result && (
           <>
             <button onClick={() => void copy()} className="flex items-center gap-2 px-4 py-2 bg-gray-700 border border-gray-600 rounded text-sm text-white">{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? '已复制' : '复制'}</button>
